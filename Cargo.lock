@@ -5924,6 +5924,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperforge-fallback"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "nix 0.29.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "paperforge-gpu"
 version = "0.1.0"
 dependencies = [

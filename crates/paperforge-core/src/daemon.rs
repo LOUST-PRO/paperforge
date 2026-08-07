@@ -32,6 +32,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use chrono::Utc;
 use tokio::sync::{mpsc, RwLock};
+use tokio::time::Duration;
 
 use crate::{
     audio::{AudioCommand, LweAudioController},
@@ -42,6 +43,7 @@ use crate::{
     dbus::{AggregateHealth, DaemonState, HealthSnapshot, PaperforgeControl, PerOutputHealth},
     error::{Error, Result},
     hotplug::HotplugEvent,
+    placeholder::{self, PlaceholderConfig, PlaceholderHandle},
     playlist::PlaylistStore,
 };
 
@@ -104,6 +106,17 @@ pub struct LweBackendOps {
     /// per-output spawn (v0.1). Reads from
     /// [`crate::config::Config::pool_enabled`] at daemon construction.
     use_pool: bool,
+    /// Placeholder orchestration config (additive field — default
+    /// is `Mode::SolidColor` so existing callers see no behaviour
+    /// change). When the placeholder feature is off (`mode =
+    /// None`) the orchestration is a no-op and the daemon proceeds
+    /// straight to LWE spawn.
+    placeholder: PlaceholderConfig,
+    /// Search paths used by the `LastFrame` placeholder mode.
+    /// Defaults to `Config::fallback.search_paths` but kept as a
+    /// dedicated field so LweBackendOps doesn't need a back-edge
+    /// to the parent `Config`.
+    placeholder_search_paths: Vec<PathBuf>,
 }
 
 impl LweBackendOps {
@@ -122,6 +135,8 @@ impl LweBackendOps {
             backend,
             audio,
             use_pool,
+            placeholder: PlaceholderConfig::default(),
+            placeholder_search_paths: Vec::new(),
         }
     }
 
@@ -134,6 +149,8 @@ impl LweBackendOps {
             backend,
             audio,
             use_pool,
+            placeholder: PlaceholderConfig::default(),
+            placeholder_search_paths: Vec::new(),
         }
     }
 
@@ -151,6 +168,8 @@ impl LweBackendOps {
             backend,
             audio,
             use_pool,
+            placeholder: PlaceholderConfig::default(),
+            placeholder_search_paths: Vec::new(),
         }
     }
 
@@ -167,7 +186,44 @@ impl LweBackendOps {
             backend,
             audio,
             use_pool,
+            placeholder: PlaceholderConfig::default(),
+            placeholder_search_paths: Vec::new(),
         }
+    }
+
+    /// Construct with placeholder orchestration enabled. Existing
+    /// constructors are unchanged; production wiring goes through
+    /// this builder so the search paths for `LastFrame` mode flow
+    /// from `Config::fallback.search_paths`.
+    pub fn with_placeholder(
+        binary: impl Into<PathBuf>,
+        active_fps: u32,
+        use_pool: bool,
+        placeholder_cfg: PlaceholderConfig,
+        search_paths: Vec<PathBuf>,
+    ) -> Self {
+        let backend = LweBackend::with_binary_and_fps(binary, active_fps);
+        let audio = LweAudioController::new(backend.clone());
+        Self {
+            backend,
+            audio,
+            use_pool,
+            placeholder: placeholder_cfg,
+            placeholder_search_paths: search_paths,
+        }
+    }
+
+    /// Replace the placeholder config at runtime. Used by
+    /// `Config::build_backend_ops` to apply a freshly-loaded config
+    /// without rebuilding the whole struct.
+    pub fn set_placeholder_config(&mut self, cfg: PlaceholderConfig, search_paths: Vec<PathBuf>) {
+        self.placeholder = cfg;
+        self.placeholder_search_paths = search_paths;
+    }
+
+    /// Current placeholder config (for tests + telemetry).
+    pub fn placeholder_config(&self) -> &PlaceholderConfig {
+        &self.placeholder
     }
 
     /// Access the underlying LWE backend (for signal control).
@@ -363,20 +419,90 @@ impl BackendOps for LweBackendOps {
     }
 
     async fn set_with_pid(&self, output: &str, scene: &str) -> Result<i32> {
-        // Pool path returns the real pid (the pool's single LWE pid).
-        // Per-output path returns the spawned child's pid (recorded
-        // in `per_output_pids`).
+        // Placeholder orchestration (additive wrapper). When the
+        // feature is off (`Mode::None`) or the renderer has nothing
+        // to send, this is a no-op and we proceed straight to LWE.
+        // Otherwise we spawn the placeholder first (so the operator
+        // never sees the grey startup window), then LWE, then SIGUSR1
+        // the placeholder after the timeout. See
+        // `crates/paperforge-core/src/placeholder.rs` for the design
+        // rationale.
+        let placeholder_handle: Option<PlaceholderHandle> = match placeholder::renderer_for(
+            &self.placeholder,
+            self.placeholder_search_paths.clone(),
+        ) {
+            Some(renderer) => {
+                let timeout = Duration::from_millis(self.placeholder.ready_timeout_ms);
+                match placeholder::locate_fallback_binary() {
+                    Ok(bin) => match placeholder::spawn_placeholder(
+                        &bin,
+                        output,
+                        renderer.as_ref(),
+                        timeout,
+                    )
+                    .await
+                    {
+                        Ok(h) => h,
+                        Err(e) => {
+                            // Placeholder spawn failure is non-fatal;
+                            // log and proceed so a missing/broken
+                            // fallback binary never blocks wallpaper
+                            // assignment.
+                            tracing::warn!(
+                                target: "paperforge",
+                                "placeholder spawn failed for output={output}: {e}; \
+                                 proceeding without placeholder"
+                            );
+                            None
+                        }
+                    },
+                    Err(e) => {
+                        tracing::warn!(
+                            target: "paperforge",
+                            "placeholder binary not found: {e}; \
+                             proceeding without placeholder"
+                        );
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+
+        // Spawn LWE (existing logic — untouched).
         let path = std::path::Path::new(scene);
-        if self.use_pool {
+        let pid = if self.use_pool {
             // Delegate to the pool's bind_scene which validates +
             // returns the pid.
-            self.backend.pool().bind_scene(output, path).await
+            self.backend.pool().bind_scene(output, path).await?
         } else {
             // Route through `set_per_output` (inherent method that
             // does the actual spawn), NOT `backend.set` (which goes
             // through the pool regardless of `use_pool`).
-            self.backend.set_per_output(path, output).await
+            self.backend.set_per_output(path, output).await?
+        };
+
+        // Schedule the SIGUSR1 release for the placeholder. We
+        // detach a tokio task so the caller's `set_with_pid`
+        // returns the LWE pid immediately. The task's only job is
+        // to sleep `ready_timeout_ms` then SIGUSR1 the placeholder;
+        // if LWE painted over the surface before the timeout, the
+        // SIGUSR1 is still safe (the binary exits cleanly).
+        if let Some(handle) = placeholder_handle {
+            let timeout = handle.timeout;
+            tokio::spawn(async move {
+                tokio::time::sleep(timeout).await;
+                if let Err(e) = handle.signal_release() {
+                    tracing::warn!(
+                        target: "paperforge",
+                        "placeholder release (SIGUSR1 pid={}) failed: {e}",
+                        handle.pid
+                    );
+                }
+            });
         }
+
+        Ok(pid)
     }
 
     async fn set_with_pid_op(&self, output: &str, scene: &str, op: &'static str) -> Result<i32> {
@@ -1583,6 +1709,62 @@ mod tests {
     #[test]
     fn lwe_backend_ops_with_binary_constructs() {
         let _ = LweBackendOps::with_binary("/opt/lwe/linux-wallpaperengine");
+    }
+
+    /// `with_placeholder` constructs with explicit placeholder
+    /// config and search paths. Verifies the new builder is wired
+    /// (additive — existing constructors untouched).
+    #[test]
+    fn lwe_backend_ops_with_placeholder_constructs() {
+        let cfg = PlaceholderConfig::default();
+        let paths: Vec<std::path::PathBuf> = vec![
+            std::path::PathBuf::from("/tmp/cache-a"),
+            std::path::PathBuf::from("/tmp/cache-b"),
+        ];
+        let ops = LweBackendOps::with_placeholder(
+            "/opt/lwe/linux-wallpaperengine",
+            30,
+            true,
+            cfg.clone(),
+            paths.clone(),
+        );
+        assert_eq!(ops.placeholder_config().mode, cfg.mode);
+        assert_eq!(ops.placeholder_config().ready_timeout_ms, 800);
+        // `placeholder_search_paths` is private but observable
+        // through the clone-derived behaviour in `set_with_pid` —
+        // we cover it via the placeholder module's
+        // `last_frame_picks_image_when_cache_exists` test.
+        assert!(ops.use_pool());
+    }
+
+    /// `set_placeholder_config` mutates the in-flight config.
+    #[test]
+    fn lwe_backend_ops_set_placeholder_config_replaces_state() {
+        let mut ops = LweBackendOps::with_pool(true);
+        let cfg = PlaceholderConfig {
+            mode: crate::placeholder::Mode::LastFrame,
+            ready_timeout_ms: 1200,
+            ..Default::default()
+        };
+        ops.set_placeholder_config(cfg.clone(), vec![std::path::PathBuf::from("/tmp/cache")]);
+        assert_eq!(
+            ops.placeholder_config().mode,
+            crate::placeholder::Mode::LastFrame
+        );
+        assert_eq!(ops.placeholder_config().ready_timeout_ms, 1200);
+    }
+
+    /// Default placeholder config (additive — `with_pool` keeps
+    /// existing behaviour: solid colour, 800ms timeout).
+    #[test]
+    fn lwe_backend_ops_default_placeholder_is_solid_color() {
+        let ops = LweBackendOps::with_pool(true);
+        assert_eq!(
+            ops.placeholder_config().mode,
+            crate::placeholder::Mode::SolidColor
+        );
+        assert_eq!(ops.placeholder_config().fallback_color, "#1a1a1a");
+        assert_eq!(ops.placeholder_config().ready_timeout_ms, 800);
     }
 
     /// `use_pool = false` (the v0.1 fallback path) must succeed on
