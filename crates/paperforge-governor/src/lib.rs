@@ -68,7 +68,9 @@ pub mod pressure;
 pub mod proc_scan;
 pub mod respawn;
 
-pub use compositor::{CompositorSnapshot, CompositorSource, NiriCompositor, OutputGeometry, WindowGeometry};
+pub use compositor::{
+    CompositorSnapshot, CompositorSource, NiriCompositor, OutputGeometry, WindowGeometry,
+};
 pub use controller::{PidResolver, SignalController, SnapshotPidResolver};
 pub use governor::{Governor, PauseState};
 pub use policy::{

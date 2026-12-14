@@ -144,7 +144,9 @@ pub fn scan(proc_root: &Path, want_compile: bool, wallpaper_names: &[&str]) -> P
         if !name.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
-        let Ok(pid) = name.parse::<i32>() else { continue };
+        let Ok(pid) = name.parse::<i32>() else {
+            continue;
+        };
         if pid == std::process::id() as i32 {
             continue;
         }
@@ -213,10 +215,7 @@ pub fn with_wallpaper_name(mut names: Vec<String>, name: impl Into<String>) -> V
 /// The basename is compared with `starts_with`, so
 /// `linux-wallpaperengine-something` also matches.
 pub fn is_wallpaper_argv0(argv0: &[u8], names: &[&str]) -> bool {
-    let base = argv0
-        .rsplit(|b| *b == b'/')
-        .next()
-        .unwrap_or(argv0);
+    let base = argv0.rsplit(|b| *b == b'/').next().unwrap_or(argv0);
     let base = String::from_utf8_lossy(base);
     names.iter().any(|name| base.starts_with(name))
 }
@@ -277,9 +276,11 @@ fn current_euid(proc_root: &Path) -> Option<u32> {
     let from_real = std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|text| euid_of(&text));
-    from_root
-        .or(from_real)
-        .or_else(|| std::fs::metadata("/proc/self").ok().map(|m| std::os::unix::fs::MetadataExt::uid(&m)))
+    from_root.or(from_real).or_else(|| {
+        std::fs::metadata("/proc/self")
+            .ok()
+            .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+    })
 }
 
 /// Build the `output -> pid` map from a scan result.
@@ -336,7 +337,10 @@ mod tests {
     #[test]
     fn wallpaper_is_recognised_by_argv0_only() {
         let names = ["linux-wallpaperengine"];
-        assert!(is_wallpaper_argv0(b"/usr/bin/linux-wallpaperengine", &names));
+        assert!(is_wallpaper_argv0(
+            b"/usr/bin/linux-wallpaperengine",
+            &names
+        ));
         assert!(is_wallpaper_argv0(b"linux-wallpaperengine", &names));
         assert!(!is_wallpaper_argv0(b"/bin/sh", &names));
         assert!(!is_wallpaper_argv0(b"pgrep", &names));
@@ -392,7 +396,10 @@ mod tests {
         // An ERE would match these; a literal does not.
         assert!(!matches_any("/usr/bin/gpg-agent", COMPILE_PATTERNS));
         assert!(!matches_any("/usr/bin/ghostty", COMPILE_PATTERNS));
-        assert!(!matches_any("/usr/bin/gnome-keyring-daemon", COMPILE_PATTERNS));
+        assert!(!matches_any(
+            "/usr/bin/gnome-keyring-daemon",
+            COMPILE_PATTERNS
+        ));
         assert!(!matches_any("/usr/bin/containerd", COMPILE_PATTERNS));
 
         // A trailing space is part of the pattern: "cc1 " does not
@@ -401,7 +408,10 @@ mod tests {
 
         // Real compilers do match.
         assert!(matches_any("/usr/bin/cc1plus foo.o", COMPILE_PATTERNS));
-        assert!(matches_any("/usr/bin/cargo build --release", COMPILE_PATTERNS));
+        assert!(matches_any(
+            "/usr/bin/cargo build --release",
+            COMPILE_PATTERNS
+        ));
 
         let (_guard, root) = fake_proc(&[(4242, &["/usr/bin/gpg-agent"], 1000)]);
         assert!(!scan(&root, true, &["linux-wallpaperengine"]).heavy_compile);

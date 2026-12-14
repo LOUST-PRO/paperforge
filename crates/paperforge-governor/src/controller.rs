@@ -26,10 +26,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use paperforge_core::error::{Error, Result};
-use paperforge_core::fps_control::FpsController;
 use nix::sys::signal::{kill, Signal};
 use nix::unistd::Pid;
+use paperforge_core::error::{Error, Result};
+use paperforge_core::fps_control::FpsController;
 
 use crate::proc_scan::WallpaperProc;
 
@@ -95,9 +95,8 @@ impl SignalController {
                 "refusing to signal pid {pid} for output {output:?}"
             )));
         }
-        kill(Pid::from_raw(pid), signal).map_err(|e| {
-            Error::Other(anyhow::anyhow!("kill({pid}, {signal:?}): {e}"))
-        })
+        kill(Pid::from_raw(pid), signal)
+            .map_err(|e| Error::Other(anyhow::anyhow!("kill({pid}, {signal:?}): {e}")))
     }
 }
 
@@ -188,6 +187,9 @@ mod tests {
         // governor is written against.
         let fake = paperforge_core::fps_control::FakeFpsController::new();
         fake.pause_hard("DP-1").await.unwrap();
-        assert_eq!(fake.calls_snapshot(), vec![FpsCall::PauseHard("DP-1".into())]);
+        assert_eq!(
+            fake.calls_snapshot(),
+            vec![FpsCall::PauseHard("DP-1".into())]
+        );
     }
 }

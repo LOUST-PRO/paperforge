@@ -148,11 +148,9 @@ impl NiriCompositor {
             .arg(what)
             .output()
             .await
-            .map_err(|e| {
-                Error::BackendFailure {
-                    kind: "compositor-ipc".to_string(),
-                    message: format!("failed to spawn `{} msg --json {what}`: {e}", self.command),
-                }
+            .map_err(|e| Error::BackendFailure {
+                kind: "compositor-ipc".to_string(),
+                message: format!("failed to spawn `{} msg --json {what}`: {e}", self.command),
             })?;
         if !out.status.success() {
             return Err(Error::BackendFailure {

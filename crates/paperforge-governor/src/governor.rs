@@ -397,7 +397,10 @@ mod tests {
             .apply(&mut state, &evaluation(vec![decision(10, "DP-1", true)]))
             .await
             .expect("apply pause");
-        assert_eq!(fake.calls_snapshot(), vec![FpsCall::PauseHard("DP-1".into())]);
+        assert_eq!(
+            fake.calls_snapshot(),
+            vec![FpsCall::PauseHard("DP-1".into())]
+        );
         assert!(state.is_paused(10));
 
         // Same decision again: nothing to do.

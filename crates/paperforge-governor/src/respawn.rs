@@ -206,8 +206,14 @@ mod tests {
                 },
             ],
         );
-        assert_eq!(playlist_for_output(&store, "DP-1"), Some("night".to_string()));
-        assert_eq!(playlist_for_output(&store, "eDP-1"), Some("other".to_string()));
+        assert_eq!(
+            playlist_for_output(&store, "DP-1"),
+            Some("night".to_string())
+        );
+        assert_eq!(
+            playlist_for_output(&store, "eDP-1"),
+            Some("other".to_string())
+        );
         assert_eq!(playlist_for_output(&store, "HDMI-A-1"), None);
     }
 

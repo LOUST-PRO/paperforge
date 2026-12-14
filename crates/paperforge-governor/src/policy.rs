@@ -185,7 +185,10 @@ impl GovernorPolicy {
                 .ok()
                 .and_then(|v| Mode::parse(&v))
                 .unwrap_or(defaults.mode),
-            pause_on_compile: env_bool("PAPERFORGE_GOV_PAUSE_ON_COMPILE", defaults.pause_on_compile),
+            pause_on_compile: env_bool(
+                "PAPERFORGE_GOV_PAUSE_ON_COMPILE",
+                defaults.pause_on_compile,
+            ),
             pause_on_pressure: env_bool(
                 "PAPERFORGE_GOV_PAUSE_ON_PRESSURE",
                 defaults.pause_on_pressure,
@@ -552,7 +555,10 @@ mod tests {
             false,
         );
         assert!(evaluation.decisions[0].pause);
-        assert_eq!(evaluation.decisions[0].reasons, vec![Reason::FullscreenCover]);
+        assert_eq!(
+            evaluation.decisions[0].reasons,
+            vec![Reason::FullscreenCover]
+        );
     }
 
     /// A half-covered output keeps running: the wallpaper is visible.
@@ -587,7 +593,10 @@ mod tests {
     #[test]
     fn game_pauses_only_its_own_output() {
         let snapshot = CompositorSnapshot {
-            outputs: vec![output("DP-1", 1920.0, 1080.0), output("eDP-1", 1920.0, 1080.0)],
+            outputs: vec![
+                output("DP-1", 1920.0, 1080.0),
+                output("eDP-1", 1920.0, 1080.0),
+            ],
             windows: vec![window(
                 Some("DP-1"),
                 Some("steam_app_1623730"),
@@ -691,7 +700,10 @@ mod tests {
     #[test]
     fn heavy_compile_is_opt_in_and_global() {
         let snapshot = CompositorSnapshot {
-            outputs: vec![output("DP-1", 1920.0, 1080.0), output("eDP-1", 1920.0, 1080.0)],
+            outputs: vec![
+                output("DP-1", 1920.0, 1080.0),
+                output("eDP-1", 1920.0, 1080.0),
+            ],
             windows: vec![],
         };
         let states = composition_states(&snapshot, Mode::Aggressive);
@@ -750,11 +762,25 @@ mod tests {
             ..HostLoad::default()
         };
 
-        let off = decide(&policy, &states, &[wallpaper(10, "DP-1")], &host, false, false);
+        let off = decide(
+            &policy,
+            &states,
+            &[wallpaper(10, "DP-1")],
+            &host,
+            false,
+            false,
+        );
         assert!(!off.decisions[0].pause);
 
         policy.pause_on_pressure = true;
-        let on = decide(&policy, &states, &[wallpaper(10, "DP-1")], &host, false, false);
+        let on = decide(
+            &policy,
+            &states,
+            &[wallpaper(10, "DP-1")],
+            &host,
+            false,
+            false,
+        );
         assert!(on.decisions[0].pause);
         assert!(on.decisions[0]
             .reasons
@@ -766,7 +792,10 @@ mod tests {
     #[test]
     fn game_process_pauses_every_output() {
         let snapshot = CompositorSnapshot {
-            outputs: vec![output("DP-1", 1920.0, 1080.0), output("eDP-1", 1920.0, 1080.0)],
+            outputs: vec![
+                output("DP-1", 1920.0, 1080.0),
+                output("eDP-1", 1920.0, 1080.0),
+            ],
             windows: vec![],
         };
         let states = composition_states(&snapshot, Mode::Aggressive);
@@ -779,7 +808,10 @@ mod tests {
             false,
         );
         assert!(evaluation.decisions.iter().all(|d| d.pause));
-        assert!(evaluation.decisions.iter().all(|d| d.reasons.contains(&Reason::Game)));
+        assert!(evaluation
+            .decisions
+            .iter()
+            .all(|d| d.reasons.contains(&Reason::Game)));
     }
 
     /// The extreme level is opt-in and, when on, pauses every monitor.
@@ -796,12 +828,26 @@ mod tests {
         };
         let mut policy = GovernorPolicy::default();
 
-        let off = decide(&policy, &states, &[wallpaper(10, "DP-1")], &host, false, false);
+        let off = decide(
+            &policy,
+            &states,
+            &[wallpaper(10, "DP-1")],
+            &host,
+            false,
+            false,
+        );
         assert!(!off.extreme);
         assert!(!off.decisions[0].pause);
 
         policy.extreme = true;
-        let on = decide(&policy, &states, &[wallpaper(10, "DP-1")], &host, false, false);
+        let on = decide(
+            &policy,
+            &states,
+            &[wallpaper(10, "DP-1")],
+            &host,
+            false,
+            false,
+        );
         assert!(on.extreme);
         assert!(on.decisions[0].pause);
         assert!(on.decisions[0].reasons.contains(&Reason::ExtremeLoad));

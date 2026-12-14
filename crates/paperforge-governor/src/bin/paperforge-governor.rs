@@ -21,9 +21,9 @@ use paperforge_governor::compositor::NiriCompositor;
 use paperforge_governor::controller::{SignalController, SnapshotPidResolver};
 use paperforge_governor::governor::{Governor, PauseState};
 use paperforge_governor::policy::GovernorPolicy;
+use paperforge_governor::pressure::read_host_load;
 use paperforge_governor::proc_scan::{default_wallpaper_names, scan, with_wallpaper_name};
 use paperforge_governor::respawn::{default_playlists_dir, RotateScriptRespawner};
-use paperforge_governor::pressure::read_host_load;
 use tokio::signal::unix::{signal, SignalKind};
 
 /// Poll period, in milliseconds.
@@ -146,8 +146,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let respawner = default_playlists_dir()
-        .and_then(|dir| RotateScriptRespawner::from_env(dir));
+    let respawner = default_playlists_dir().and_then(|dir| RotateScriptRespawner::from_env(dir));
     let mut released: BTreeSet<String> = BTreeSet::new();
     let mut pause_state = PauseState::new();
 
