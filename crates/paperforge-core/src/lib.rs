@@ -63,6 +63,9 @@ pub mod playlist;
 pub mod pool;
 pub mod updater;
 
+#[cfg(test)]
+mod test_support;
+
 pub use audio::{AudioCommand, LweAudioController};
 pub use backend::{
     BackendKind, BackendState, HyprpaperBackend, LweBackend, MpvpaperBackend, SwwwBackend,
