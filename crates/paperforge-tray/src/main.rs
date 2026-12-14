@@ -74,7 +74,7 @@ enum Direction {
 impl Direction {
     fn as_flag(self) -> &'static str {
         match self {
-            Direction::Forward => "",       // default; no flag
+            Direction::Forward => "", // default; no flag
             Direction::Previous => "--previous",
         }
     }
