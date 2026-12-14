@@ -680,9 +680,13 @@ mod tests {
 
     #[test]
     fn sample_process_returns_none_for_unknown_pid() {
-        // PID 2_999_999 is overwhelmingly likely to not exist.
-        let m = sample_process(2_999_999);
-        assert_eq!(m.pid, 2_999_999);
+        // `DEAD_PID` sits above the kernel's hard PID limit
+        // (`PID_MAX_LIMIT` = 4 Mi), so it can never be a live process
+        // on any host — unlike a "big-ish" literal, which is
+        // allocatable on a 64-bit host and made this test
+        // host-dependent.
+        let m = sample_process(crate::test_support::DEAD_PID);
+        assert_eq!(m.pid, crate::test_support::DEAD_PID);
         assert!(m.rss_kb.is_none());
         assert!(m.thread_count.is_none());
     }
