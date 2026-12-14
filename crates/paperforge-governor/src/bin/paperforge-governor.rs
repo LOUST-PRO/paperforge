@@ -146,7 +146,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let respawner = default_playlists_dir().and_then(|dir| RotateScriptRespawner::from_env(dir));
+    let respawner = default_playlists_dir().and_then(RotateScriptRespawner::from_env);
     let mut released: BTreeSet<String> = BTreeSet::new();
     let mut pause_state = PauseState::new();
 

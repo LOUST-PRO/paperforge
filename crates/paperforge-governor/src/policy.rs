@@ -48,10 +48,11 @@ pub const GAME_APP_ID_MARKERS: &[&str] = &[
 ];
 
 /// How strict the "there is a game" trigger is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     /// Any game app-id pauses the wallpaper on that output.
+    #[default]
     Aggressive,
     /// A game pauses the wallpaper when it is focused **or**
     /// fullscreen.
@@ -59,12 +60,6 @@ pub enum Mode {
     /// A game pauses the wallpaper only when it is focused **and**
     /// fullscreen.
     Conservative,
-}
-
-impl Default for Mode {
-    fn default() -> Self {
-        Mode::Aggressive
-    }
 }
 
 impl Mode {
