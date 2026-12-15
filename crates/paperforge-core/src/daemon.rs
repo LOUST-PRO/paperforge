@@ -1394,19 +1394,14 @@ mod tests {
         // (`pid_state_quick` cmdline cross-check) correctly flags
         // it as non-LWE — making this test falsely fail.
         std::env::set_var("PAPERFORGE_FORCE_NO_SYSTEMD", "1");
-        let wrapper = std::env::temp_dir().join("paperforge-health-test-binary.sh");
+        let wrapper = crate::test_support::unique_script_path("health-test-binary");
         // bash + exec -a so the pid_state_quick recycling defense
         // accepts the wrapper (cmdline carries the LWE pattern).
         // /bin/sh on Debian is dash which lacks `exec -a`.
-        std::fs::write(
+        crate::test_support::write_exec_script(
             &wrapper,
             "#!/usr/bin/env bash\n\
              exec -a linux-wallpaperengine-health-test /bin/sleep 60\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )
         .unwrap();
 
@@ -1433,14 +1428,29 @@ mod tests {
             .await
             .unwrap();
 
-        // Give the scheduler a moment so /proc/<pid>/cmdline reflects
-        // the post-exec argv[0] (the wrapper's `exec -a` only lands
-        // after the kernel schedules the new process). The `bind`
-        // grace window already waits 2s, so this is mostly a belt-
-        // and-suspenders for the cmdline recycling defense.
-        std::thread::sleep(std::time::Duration::from_millis(50));
-
-        let h = daemon.get_health().await.unwrap();
+        // Poll the health until the freshly spawned output reports
+        // "Running". The wrapper renames its argv[0] and the kernel
+        // only reflects that in /proc/<pid>/cmdline once the renamed
+        // process is scheduled; the PID-recycling cross-check then
+        // accepts it. Polling the state we assert on removes the race
+        // a fixed sleep leaves under load.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let h = loop {
+            let h = daemon.get_health().await.unwrap();
+            let running = h
+                .per_output
+                .get("DP-1")
+                .is_some_and(|e| e.pid_state == "Running");
+            if running {
+                break h;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "DP-1 never reached the Running state: the spawned \
+                 wrapper's argv[0] never settled in /proc"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
         let dp1 = h
             .per_output
             .get("DP-1")
@@ -1590,19 +1600,14 @@ mod tests {
         // Spawn a wrapper binary so the per-output spawn actually
         // runs (otherwise the path's existence check is the only
         // guarantee).
-        let wrapper = std::env::temp_dir().join("paperforge-pool-disabled-binary.sh");
+        let wrapper = crate::test_support::unique_script_path("pool-disabled-binary");
         // bash + exec -a so the pid_state_quick recycling defense
         // accepts the wrapper (cmdline carries the LWE pattern).
         // /bin/sh on Debian is dash which lacks `exec -a`.
-        std::fs::write(
+        crate::test_support::write_exec_script(
             &wrapper,
             "#!/usr/bin/env bash\n\
              exec -a linux-wallpaperengine-pool-disabled /bin/sleep 60\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )
         .unwrap();
         let backend = LweBackendOps::with_binary_and_pool(&wrapper, false);
@@ -1653,19 +1658,14 @@ mod tests {
     /// and verify the pool has the expected single binding left.
     #[tokio::test]
     async fn daemon_handle_hotplug_unbinds_removed_output() {
-        let wrapper = std::env::temp_dir().join("paperforge-hotplug-pool-binary.sh");
+        let wrapper = crate::test_support::unique_script_path("hotplug-pool-binary");
         // bash + exec -a so the pid_state_quick recycling defense
         // accepts the wrapper (cmdline carries the LWE pattern).
         // /bin/sh on Debian is dash which lacks `exec -a`.
-        std::fs::write(
+        crate::test_support::write_exec_script(
             &wrapper,
             "#!/usr/bin/env bash\n\
              exec -a linux-wallpaperengine-hotplug-pool /bin/sleep 60\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )
         .unwrap();
 
@@ -1744,19 +1744,14 @@ mod tests {
     async fn lwe_backend_ops_set_emits_wallpaper_started_with_real_pid() {
         // Wrapper script: sleep long enough for the test to receive
         // the event before the process exits.
-        let wrapper = std::env::temp_dir().join("paperforge-daemon-pool-binary.sh");
+        let wrapper = crate::test_support::unique_script_path("daemon-pool-binary");
         // bash + exec -a so the pid_state_quick recycling defense
         // accepts the wrapper (cmdline carries the LWE pattern).
         // /bin/sh on Debian is dash which lacks `exec -a`.
-        std::fs::write(
+        crate::test_support::write_exec_script(
             &wrapper,
             "#!/usr/bin/env bash\n\
              exec -a linux-wallpaperengine-daemon-pool /bin/sleep 60\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )
         .unwrap();
 
@@ -1818,19 +1813,14 @@ mod tests {
     /// 6. `pool.shutdown()` is idempotent — verify no panic on cleanup.
     #[tokio::test]
     async fn daemon_initial_then_remove_yields_empty_pool() {
-        let wrapper = std::env::temp_dir().join("paperforge-fase4-initial-pool.sh");
+        let wrapper = crate::test_support::unique_script_path("fase4-initial-pool");
         // bash + exec -a so the pid_state_quick recycling defense
         // accepts the wrapper (cmdline carries the LWE pattern).
         // /bin/sh on Debian is dash which lacks `exec -a`.
-        std::fs::write(
+        crate::test_support::write_exec_script(
             &wrapper,
             "#!/usr/bin/env bash\n\
              exec -a linux-wallpaperengine-fase4-initial /bin/sleep 60\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )
         .unwrap();
 
@@ -1982,43 +1972,26 @@ mod tests {
         // pid (Component A's health_check reads /proc on this pid).
         // Then overwrite the recorded per-output pid with a
         // guaranteed-dead value so `prune_dead_pids` flags it but the
-        // health_check still passes (because the canonical pid from
-        // the map is the alive one — sort_unstable picks the lowest,
-        // and the fake pid 2_999_999 sorts above any reasonable pid).
-        // Use a bash wrapper with `exec -a` so the cmdline carries
-        // the LWE pattern; the linter-integrated `pid_state_quick`
-        // cross-check rejects PIDs whose cmdline doesn't match.
-        let canonical_wrapper = std::env::temp_dir().join(format!(
-            "paperforge-reconcile-canonical-{}.sh",
-            std::process::id()
-        ));
-        std::fs::write(
-            &canonical_wrapper,
-            "#!/usr/bin/env bash\n\
-             exec -a linux-wallpaperengine-reconcile-canonical /bin/sleep 60\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            &canonical_wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
-        let mut canonical_child = std::process::Command::new(&canonical_wrapper)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("spawn canonical wrapper");
+        // health_check still passes (health_check reports the pool
+        // alive while ANY tracked pid is alive, and the fake pid is
+        // above the kernel's hard PID limit so it is always dead).
+        // The stub carries the LWE pattern in its `argv[0]`; the
+        // linter-integrated `pid_state_quick` cross-check rejects
+        // PIDs whose cmdline doesn't match.
+        let mut canonical_child =
+            crate::test_support::spawn_lwe_stub("linux-wallpaperengine-reconcile-canonical", 60);
         let canonical_pid = canonical_child.id() as i32;
-        // Give the scheduler a moment so /proc/<pid>/cmdline reflects
-        // the post-exec argv[0] (the wrapper's `exec -a` only lands
-        // after the kernel schedules the new process).
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Wait for the post-exec argv[0] to show up in /proc: the stub
+        // renames its argv[0] and the kernel only reflects that once the
+        // renamed process is scheduled. Polling the condition removes
+        // the race a fixed sleep leaves under load.
+        crate::test_support::wait_for_lwe_cmdline(canonical_pid);
         {
             let mut pids = backend.per_output_pids_test_accessor().lock().await;
-            // Insert the canonical alive pid first (smaller) so it
-            // sorts first; then overwrite DP-1 with the fake-dead pid.
+            // Track the alive pid under a second output name and
+            // overwrite DP-1 with the guaranteed-dead pid.
             pids.insert("__canonical__".to_string(), canonical_pid);
-            pids.insert("DP-1".to_string(), 2_999_999);
+            pids.insert("DP-1".to_string(), crate::test_support::DEAD_PID);
         }
         // Re-spawn with /bin/true exits immediately; the reconcile
         // pass will produce a new pid and emit WallpaperStarted.
@@ -2028,13 +2001,16 @@ mod tests {
             .expect("reconcile must be Ok when pool alive");
         assert_eq!(respawned.len(), 1, "one respawn expected");
         assert_eq!(respawned[0].0, "DP-1");
-        assert_ne!(respawned[0].1, 2_999_999, "real pid, not the dead one");
+        assert_ne!(
+            respawned[0].1,
+            crate::test_support::DEAD_PID,
+            "real pid, not the dead one"
+        );
         // Cleanup the canonical child.
         let _ = std::process::Command::new("/bin/kill")
             .arg(canonical_pid.to_string())
             .output();
         let _ = canonical_child.wait();
-        let _ = std::fs::remove_file(&canonical_wrapper);
     }
 
     /// D-Bus `pause()` honours `[pause].mode` from the supplied
@@ -2048,19 +2024,14 @@ mod tests {
     async fn daemon_dbus_pause_routes_through_configured_mode() {
         // Use the pool path: easier to drive without spawning real
         // LWE for every test invocation.
-        let wrapper = std::env::temp_dir().join("paperforge-pause-mode-test.sh");
+        let wrapper = crate::test_support::unique_script_path("pause-mode-test");
         // bash + exec -a so the pid_state_quick recycling defense
         // accepts the wrapper (cmdline carries the LWE pattern).
         // /bin/sh on Debian is dash which lacks `exec -a`.
-        std::fs::write(
+        crate::test_support::write_exec_script(
             &wrapper,
             "#!/usr/bin/env bash\n\
              exec -a linux-wallpaperengine-pause-mode-test /bin/sleep 60\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )
         .unwrap();
 
@@ -2133,7 +2104,7 @@ mod tests {
             stub,
             Arc::new(RwLock::new(PlaylistStore::default_location().unwrap())),
         );
-        let scene = std::env::temp_dir().join("paperforge-bind-non-lwe.scene");
+        let scene = crate::test_support::unique_path("bind-non-lwe", "scene");
         std::fs::write(&scene, b"fake scene").unwrap();
         let adopted = daemon
             .bind_external_pid("DP-1", &scene, /* pid = */ 42)
@@ -2167,7 +2138,7 @@ mod tests {
             lwe_ops.clone(),
             Arc::new(RwLock::new(PlaylistStore::default_location().unwrap())),
         );
-        let scene = std::env::temp_dir().join("paperforge-daemon-bind-roundtrip.scene");
+        let scene = crate::test_support::unique_path("daemon-bind-roundtrip", "scene");
         std::fs::write(&scene, b"fake scene").unwrap();
         let adopted = daemon
             .bind_external_pid("HDMI-A-1", &scene, /* pid = */ 17)
@@ -2205,7 +2176,6 @@ mod pool_health_tests {
     //! `backend::tests::reconcile_outputs_noop_when_all_alive`).
     use super::*;
     use crate::backend::PoolHealth;
-    use std::process::Command;
     use std::time::Duration;
 
     /// Spawn a wrapper that execs `/bin/sleep` with `argv[0]`
@@ -2217,50 +2187,30 @@ mod pool_health_tests {
     /// handle to the caller — the caller is responsible for
     /// reaping.
     ///
-    /// Implements the spawn with a temp shim because
-    /// `std::process::Command` doesn't expose a way to overwrite
-    /// `argv[0]` for the spawned child directly. The wrapper path
-    /// uses a UUID so parallel test invocations don't race on
-    /// the same file (the previous "Text file busy" error came
-    /// from two tests overwriting the same wrapper mid-exec).
+    /// Spawns a live child whose `argv[0]` carries the LWE pattern.
+    ///
+    /// The daemon identifies its wallpapers by matching `argv[0]`
+    /// against the `linux-wallpaperengine` pattern (the PID-recycling
+    /// defence in `backend::pid_state_quick`), and
+    /// `std::process::Command` has no portable way to override
+    /// `argv[0]`. `test_support::spawn_lwe_stub()` does it with
+    /// `CommandExt::arg0`: the stub is `/bin/sleep` with a renamed
+    /// `argv[0]`, so no file is written and no `execve()` of a
+    /// just-written file can happen (the `ETXTBSY` class).
+    ///
+    /// Returns the `Child` (so the caller can `kill`/`wait` it) plus
+    /// the PID. clippy `zombie_processes` lint is satisfied by handing
+    /// the handle to the caller — the caller is responsible for
+    /// reaping.
     fn spawn_alive_child() -> (std::process::Child, i32) {
-        let wrapper = std::env::temp_dir().join(format!(
-            "paperforge-pool-health-spawn-{}-{}.sh",
-            std::process::id(),
-            next_seq()
-        ));
-        // bash + exec -a so the LWE pattern ends up in argv[0].
-        // /bin/sh on Debian is dash which lacks `exec -a`.
-        std::fs::write(
-            &wrapper,
-            "#!/usr/bin/env bash\n\
-             exec -a linux-wallpaperengine-pool-health /bin/sleep 60\n",
-        )
-        .expect("write wrapper");
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .expect("chmod wrapper");
-        let child = Command::new(&wrapper)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("spawn wrapper");
+        let child = crate::test_support::spawn_lwe_stub("linux-wallpaperengine-pool-health", 60);
         let pid = child.id() as i32;
-        // Give the scheduler a moment so /proc/<pid>/cmdline reflects
-        // the post-exec argv[0] (the wrapper's `exec -a` only lands
-        // after the kernel schedules the new process).
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Wait for the post-exec argv[0] to show up in /proc: the stub
+        // renames its argv[0] and the kernel only reflects that once the
+        // renamed process is scheduled. Polling the condition removes
+        // the race a fixed sleep leaves under load.
+        crate::test_support::wait_for_lwe_cmdline(pid);
         (child, pid)
-    }
-
-    /// Monotonic counter used to uniquify wrapper script paths so
-    /// parallel test invocations don't race on the same file.
-    fn next_seq() -> u64 {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        SEQ.fetch_add(1, Ordering::Relaxed)
     }
 
     #[tokio::test]

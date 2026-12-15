@@ -150,8 +150,6 @@ pub fn lwe_supports_audio_signals(binary: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn classify_detects_supported_fork_marker() {
@@ -191,9 +189,10 @@ mod tests {
 
     fn write_fake_binary(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
         let script = dir.join(name);
-        let mut f = std::fs::File::create(&script).unwrap();
-        write!(f, "#!/bin/sh\n{body}\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written through the child-writer helper: the probe EXECs
+        // this file, and a write-open fd left in this multi-threaded
+        // process makes the kernel refuse the exec with ETXTBSY.
+        crate::test_support::write_exec_script(&script, &format!("#!/bin/sh\n{body}\n")).unwrap();
         script
     }
 

@@ -1651,11 +1651,7 @@ mod tests {
     /// file name is uniquified per call so parallel test
     /// invocations don't race on a shared path.
     fn write_pid_wrapper(out_file: &Path, sleep_seconds: u64) -> PathBuf {
-        let wrapper = std::env::temp_dir().join(format!(
-            "paperforge-grace-wrapper-{}-{}.sh",
-            std::process::id(),
-            next_wrapper_seq(),
-        ));
+        let wrapper = crate::test_support::unique_script_path("grace-wrapper");
         // `exec -a NAME` is bash-specific, so use bash explicitly.
         // `/bin/sh` on Debian is `dash`, which lacks `exec -a`; on
         // other distros it might be bash, but pinning to bash makes
@@ -1668,38 +1664,16 @@ mod tests {
             out_file = out_file.display(),
             sleep_seconds = sleep_seconds,
         );
-        std::fs::write(&wrapper, body).unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        crate::test_support::write_exec_script(&wrapper, &body).unwrap();
         wrapper
     }
 
     /// Wrapper script that dies immediately when invoked — used to
     /// exercise the abort path in `bind()`.
     fn write_dying_wrapper() -> PathBuf {
-        let wrapper = std::env::temp_dir().join(format!(
-            "paperforge-dying-wrapper-{}-{}.sh",
-            std::process::id(),
-            next_wrapper_seq(),
-        ));
-        std::fs::write(&wrapper, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        let wrapper = crate::test_support::unique_script_path("dying-wrapper");
+        crate::test_support::write_exec_script(&wrapper, "#!/bin/sh\nexit 1\n").unwrap();
         wrapper
-    }
-
-    /// Monotonic counter used to uniquify wrapper script paths so
-    /// parallel test invocations don't clobber each other.
-    fn next_wrapper_seq() -> u64 {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        SEQ.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Build a tiny `/bin/sh` wrapper at a unique temp path that
@@ -1709,8 +1683,11 @@ mod tests {
     /// real argv (which `/bin/sleep` does for `--screen-root`/etc.)
     /// and it stays alive past the default 2000 ms grace window so
     /// the "OLD survives, NEW takes over" branch is exercised. The
-    /// filename includes `getpid()` + `next_wrapper_seq()` so two
-    /// tests running in parallel don't race on the same path.
+    /// filename comes from `test_support::unique_script_path()`, which
+    /// mixes the PID, a counter and a nanosecond timestamp, so two
+    /// tests running in parallel — in this binary or in another one
+    /// running the same suite on the same host — never race on the
+    /// same path.
     ///
     /// `exec -a linux-wallpaperengine-test /bin/sleep N` overrides
     /// argv[0] to contain the LWE pattern so the [PID-recycling
@@ -1721,11 +1698,7 @@ mod tests {
     /// behaviour but wrong for the test, which is explicitly using
     /// an unmanaged stand-in.
     fn write_sleep_wrapper(sleep_seconds: u64) -> PathBuf {
-        let wrapper = std::env::temp_dir().join(format!(
-            "paperforge-sleep-wrapper-{}-{}.sh",
-            std::process::id(),
-            next_wrapper_seq(),
-        ));
+        let wrapper = crate::test_support::unique_script_path("sleep-wrapper");
         // `exec -a NAME` is bash-specific, so use bash explicitly.
         // `/bin/sh` on Debian is `dash`, which lacks `exec -a`; on
         // other distros it might be bash, but pinning to bash makes
@@ -1735,12 +1708,7 @@ mod tests {
              # paperforge sleep-wrapper test helper (ignores its argv)\n\
              exec -a linux-wallpaperengine-test /bin/sleep {sleep_seconds}\n"
         );
-        std::fs::write(&wrapper, body).unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        crate::test_support::write_exec_script(&wrapper, &body).unwrap();
         wrapper
     }
 
@@ -1921,12 +1889,8 @@ mod tests {
         // — `/bin/sh` on Debian is `dash`, which lacks `exec -a`,
         // and the wrapper would otherwise exit immediately with
         // "exec: -a: not found".
-        let cond_wrapper = std::env::temp_dir().join(format!(
-            "paperforge-cond-wrapper-{}-{}.sh",
-            std::process::id(),
-            next_wrapper_seq(),
-        ));
-        std::fs::write(
+        let cond_wrapper = crate::test_support::unique_script_path("cond-wrapper");
+        crate::test_support::write_exec_script(
             &cond_wrapper,
             "#!/usr/bin/env bash\n\
              # paperforge conditional-die wrapper\n\
@@ -1936,11 +1900,6 @@ mod tests {
                fi\n\
              done\n\
              exec -a linux-wallpaperengine-cond-test /bin/sleep 600\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            &cond_wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )
         .unwrap();
 
@@ -2284,22 +2243,13 @@ mod tests {
     /// the watchdog's `pid_state_quick` cross-check because the
     /// pattern is a substring match.
     fn write_lwe_sleep_wrapper(sleep_seconds: u64) -> PathBuf {
-        let wrapper = std::env::temp_dir().join(format!(
-            "paperforge-lwe-sleep-{}-{}.sh",
-            std::process::id(),
-            next_wrapper_seq(),
-        ));
+        let wrapper = crate::test_support::unique_script_path("lwe-sleep");
         let body = format!(
             "#!/bin/bash\n\
              # paperforge lwe-named sleep wrapper for watchdog tests\n\
              exec -a linux-wallpaperengine-watchdog-test /bin/sleep {sleep_seconds}\n"
         );
-        std::fs::write(&wrapper, body).unwrap();
-        std::fs::set_permissions(
-            &wrapper,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        crate::test_support::write_exec_script(&wrapper, &body).unwrap();
         wrapper
     }
 
