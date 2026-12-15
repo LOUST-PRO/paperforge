@@ -5924,6 +5924,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperforge-governor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "nix 0.29.0",
+ "paperforge-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "paperforge-gpu"
 version = "0.1.0"
 dependencies = [

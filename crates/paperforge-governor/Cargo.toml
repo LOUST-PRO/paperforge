@@ -1,0 +1,45 @@
+[package]
+name = "paperforge-governor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+rust-version.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+documentation = "https://docs.rs/paperforge-governor"
+description = """
+Per-output wallpaper governor for paperforge — pauses the wallpaper of
+the monitors nobody is looking at. Process discovery is an in-process
+/proc scan (no pgrep spawns) and the composition data comes from a
+compositor-agnostic seam.
+"""
+
+[lib]
+name = "paperforge_governor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "paperforge-governor"
+path = "src/bin/paperforge-governor.rs"
+
+[dependencies]
+paperforge-core = { path = "../paperforge-core", version = "0.1.0" }
+tokio = { workspace = true, features = ["signal"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+nix = { workspace = true }
+async-trait = "0.1"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+tracing-subscriber = { workspace = true }
