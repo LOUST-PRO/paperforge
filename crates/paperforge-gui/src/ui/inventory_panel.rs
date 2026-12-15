@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn basename_extracts_filename() {
         assert_eq!(
-            basename(std::path::Path::new("/home/lou/Wallpapers/sample.mp4")),
+            basename(std::path::Path::new("/home/user/Wallpapers/sample.mp4")),
             "sample.mp4"
         );
     }

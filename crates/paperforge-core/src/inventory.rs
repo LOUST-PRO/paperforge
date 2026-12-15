@@ -125,12 +125,12 @@ impl Inventory {
     /// **Dedup**: each entry's path is canonicalized (symlinks
     /// resolved) before being used as the BTreeMap key. This means
     /// scanning two roots that point to the same filesystem data
-    /// (e.g. `/home/lou/.steam/root` and `/home/lou/.steam/steam`
-    /// are both symlinks to `/home/lou/.local/share/Steam`) does
+    /// (e.g. `/home/user/.steam/root` and `/home/user/.steam/steam`
+    /// are both symlinks to `/home/user/.local/share/Steam`) does
     /// NOT register each scene twice. Without canonicalization the
     /// strings differ (`/root/.../123456` vs `/steam/.../123456`)
-    /// and the dedup misses. On Lou's machine this drops the
-    /// inventory from 369 entries to 184.
+    /// and the dedup misses. On a machine with symlinked Steam roots
+    /// this drops the inventory from 369 entries to 184.
     pub fn scan(&mut self, root: &Path, max_depth: usize) -> Result<usize> {
         if !root.exists() {
             tracing::debug!("skip non-existent root: {}", root.display());
@@ -173,8 +173,8 @@ impl Inventory {
                 if project_json.is_file() {
                     if let Ok(wp) = self.read_workshop_scene(&project_json, path) {
                         // PR 9.6: canonicalize so symlinked roots
-                        // (e.g. /home/lou/.steam/root + /home/lou/.steam/steam
-                        // both → /home/lou/.local/share/Steam) dedup.
+                        // (e.g. /home/user/.steam/root + /home/user/.steam/steam
+                        // both → /home/user/.local/share/Steam) dedup.
                         let canonical = wp.path.canonicalize().unwrap_or_else(|_| wp.path.clone());
                         let mut wp = wp;
                         wp.path = canonical.clone();
@@ -388,9 +388,9 @@ mod tests {
     }
 
     /// Regression for the 369-entries bug: when two source roots are
-    /// symlinks to the same filesystem path (e.g. `/home/lou/.steam/root`
-    /// and `/home/lou/.steam/steam` are both symlinks to
-    /// `/home/lou/.local/share/Steam`), scanning both should NOT
+    /// symlinks to the same filesystem path (e.g. `/home/user/.steam/root`
+    /// and `/home/user/.steam/steam` are both symlinks to
+    /// `/home/user/.local/share/Steam`), scanning both should NOT
     /// register each scene twice. The InventoryHashMap is keyed by
     /// the *canonical* path (with symlinks resolved), so the second
     /// scan's collision is a no-op.
@@ -639,17 +639,19 @@ mod tests {
         assert_eq!(inv.len(), 0);
     }
 
-    /// Operator smoke test — runs against Lou's real Workshop paths
-    /// when `PAPERFORGE_SCAN_HOME=1` is set. Off by default so CI
-    /// doesn't depend on a particular operator's filesystem. Use:
+    /// Opt-in smoke test — runs against the current user's real
+    /// Workshop paths when `PAPERFORGE_SCAN_HOME=1` is set. Off by
+    /// default so CI doesn't depend on a particular machine's
+    /// filesystem. Use:
     ///
     /// ```bash
     /// PAPERFORGE_SCAN_HOME=1 cargo test -p paperforge-core \
     ///     --lib inventory::tests::scan_operator_home -- --ignored --nocapture
     /// ```
     ///
-    /// Before task #63 this reported ~1102 entries (every Workshop
-    /// scene's internal media registered as a separate LooseImage).
+    /// Before the Workshop-scene dedup fix this reported ~1102 entries
+    /// (every Workshop scene's internal media registered as a
+    /// separate LooseImage).
     /// After the fix it should report ~50–100: one row per scene
     /// plus the loose media under `~/Wallpapers`.
     #[test]

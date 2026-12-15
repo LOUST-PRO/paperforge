@@ -62,7 +62,7 @@ pub fn SettingsPanel(
                 style: "display: flex; gap: 0.5rem; margin-bottom: 0.5rem;",
                 input {
                     style: "flex: 1; background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 4px; padding: 0.4rem 0.6rem; font-family: monospace; font-size: 0.85rem;",
-                    placeholder: "/home/lou/MisWallpapers",
+                    placeholder: "/srv/wallpapers",
                     value: "{draft}",
                     oninput: move |ev| {
                         draft.set(ev.value());

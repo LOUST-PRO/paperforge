@@ -9,7 +9,7 @@
 //!   (`~/Wallpapers`, `~/Pictures/Wallpapers`, `~/wallpapers`).
 //!
 //! Callers can always pass extra paths explicitly via CLI flags — these
-//! defaults are convenience for the operator's daily setup.
+//! defaults are convenience for the user's daily setup.
 
 use std::path::PathBuf;
 
