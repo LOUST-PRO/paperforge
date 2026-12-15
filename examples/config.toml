@@ -22,7 +22,7 @@ backend = "linux-wallpaperengine"
 # ]
 
 # Auto-pause wallpapers when a game is detected (fullscreen +
-# process-name match). Requires the companion `lzt-wallpaper-governor`
+# process-name match). Requires the companion `paperforge-governor`
 # daemon — this flag just signals it's desired.
 auto_pause_on_game = true
 

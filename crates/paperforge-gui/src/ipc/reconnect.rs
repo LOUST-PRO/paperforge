@@ -1,7 +1,6 @@
 //! Exponential reconnect backoff for the D-Bus connection.
 //!
-//! Schedule (lifted from the operator's convention; matches the
-//! pattern `lzt-hub-sync` uses for in-band sync retries):
+//! Schedule (the usual convention for in-band sync retries):
 //!
 //! | Attempt | Delay |
 //! |---------|-------|
