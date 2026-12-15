@@ -1860,6 +1860,66 @@ pub(crate) fn pid_state_quick(pid: i32, kind: BackendKind) -> Result<BackendStat
     }
 }
 
+/// Liveness of a PID, without the cmdline cross-check.
+///
+/// [`pid_state_quick`] conflates two different situations:
+/// "the process is gone" and "the process is alive but its command
+/// line is not the one we expect". For a child we spawned ourselves
+/// the second situation is a startup race — the kernel has not
+/// processed the `exec` yet — and not a death. The two must be told
+/// apart: the first means "abort the transition", the second means
+/// "wait a little longer".
+///
+/// Returns `true` when `/proc/<pid>/status` exists and the kernel
+/// does not report `Z (zombie)` or `X (dead)`.
+pub(crate) fn pid_alive_quick(pid: i32) -> bool {
+    let status_path = format!("/proc/{pid}/status");
+    let Ok(content) = std::fs::read_to_string(&status_path) else {
+        return false;
+    };
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("State:") {
+            return !(rest.contains('Z') || rest.contains('X'));
+        }
+    }
+    // No `State:` line (very rare): the process exists, so treat it
+    // as alive and let the caller's deadline decide.
+    true
+}
+
+/// Wait until the process identified by `pid` exposes `kind`'s
+/// command-line pattern, or until it is known to be gone.
+///
+/// A fixed sleep after the spawn is a guess: under load the kernel
+/// can need longer to reflect the post-`exec` command line, and a
+/// check that runs too early reports a perfectly alive process as
+/// dead. Polling the condition removes the guess and returns as soon
+/// as the condition holds.
+///
+/// Returns `true` when the pattern showed up before the deadline,
+/// `false` when the process died first or the deadline passed.
+pub(crate) async fn wait_for_backend_identity(
+    pid: i32,
+    kind: BackendKind,
+    timeout: std::time::Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if pid_is_backend_kind(pid, kind) {
+            return true;
+        }
+        // Gone: no point waiting for a command line that will never
+        // show up.
+        if !pid_alive_quick(pid) {
+            return false;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+}
+
 // `BackendKind::process_basename` was renamed to `process_pattern` in
 // 0.1.1. Keep an alias so external callers that imported the old name
 // keep compiling until the next major bump.
@@ -3235,6 +3295,100 @@ mod tests {
         child.kill().expect("cleanup kill");
         let _ = child.wait();
         let _ = std::fs::remove_file(&wrapper);
+    }
+
+    /// Liveness and identity are two different questions. A process
+    /// that is alive but not an LWE (a `/bin/sleep`, or a child that
+    /// has not `exec`'d yet) must be reported as alive: the pool
+    /// uses that to tell "the new process died" from "the new
+    /// process has not shown its identity yet".
+    #[test]
+    fn pid_alive_quick_separates_alive_from_dead() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id() as i32;
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        // Alive, but not an LWE — the two checks must disagree.
+        assert!(
+            pid_alive_quick(pid),
+            "a live /bin/sleep must be reported as alive"
+        );
+        assert_eq!(
+            pid_state_quick(pid, BackendKind::LinuxWallpaperEngine).unwrap(),
+            BackendState::NotRunning,
+            "the identity check must still reject a non-LWE process"
+        );
+
+        child.kill().expect("cleanup kill");
+        let _ = child.wait();
+
+        assert!(
+            !pid_alive_quick(pid),
+            "a reaped PID must be reported as dead"
+        );
+    }
+
+    /// The identity poll must wait for the `exec` to land instead of
+    /// giving up at a fixed deadline: the stub delays its rename by
+    /// 150 ms, longer than the settle window the pool used to
+    /// assume.
+    #[tokio::test]
+    async fn wait_for_backend_identity_waits_for_the_exec_to_land() {
+        let wrapper = crate::test_support::unique_script_path("wait-identity");
+        crate::test_support::write_exec_script(
+            &wrapper,
+            "#!/usr/bin/env bash\n\
+             sleep 0.15\n\
+             exec -a linux-wallpaperengine-wait-identity /usr/bin/sleep 60\n",
+        )
+        .unwrap();
+
+        let mut child = std::process::Command::new(&wrapper)
+            .spawn()
+            .expect("spawn wrapper");
+        let pid = child.id() as i32;
+
+        let settled = wait_for_backend_identity(
+            pid,
+            BackendKind::LinuxWallpaperEngine,
+            std::time::Duration::from_secs(5),
+        )
+        .await;
+        assert!(
+            settled,
+            "the identity must be detected once the delayed exec lands"
+        );
+
+        child.kill().expect("cleanup kill");
+        let _ = child.wait();
+        let _ = std::fs::remove_file(&wrapper);
+    }
+
+    /// A process that is alive but will never show the expected
+    /// command line must not be reported as settled: the caller has
+    /// to be able to tell "wrong binary" from "it died".
+    #[tokio::test]
+    async fn wait_for_backend_identity_gives_up_on_a_foreign_process() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id() as i32;
+
+        let settled = wait_for_backend_identity(
+            pid,
+            BackendKind::LinuxWallpaperEngine,
+            std::time::Duration::from_millis(100),
+        )
+        .await;
+        assert!(!settled, "a foreign process must never settle");
+
+        child.kill().expect("cleanup kill");
+        let _ = child.wait();
     }
 
     // ---- SwwwBackend tests ----
