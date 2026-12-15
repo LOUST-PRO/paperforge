@@ -45,21 +45,26 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_outputs_unavailable_source_returns_empty_no_error() {
-        // `CompositorHotplugSource::detect()` returns a source with
-        // no override_cmd when no compositor CLI is found in PATH
-        // (which is the case in CI). The trait impl returns
-        // `Ok(Vec::new())` for that state — a "nothing configured"
-        // situation, NOT an error.
-        let src = Arc::new(CompositorHotplugSource::detect());
+        // A source with no compositor CLI configured — the "nothing
+        // configured" state. The trait impl returns `Ok(Vec::new())`
+        // for it: a "nothing configured" situation, NOT an error.
+        //
+        // The source is built explicitly instead of with `detect()`:
+        // `detect()` binds whatever CLI the host's PATH offers, so on
+        // a machine that HAS a compositor CLI this test would run the
+        // real one — and a compositor that is installed but not
+        // reachable (no `NIRI_SOCKET` outside the compositor's own
+        // session) exits non-zero, which used to fail this test on the
+        // development machine while CI stayed green.
+        let src = Arc::new(CompositorHotplugSource::without_cmd());
         let (v, err) = refresh_outputs(src).await;
-        // Either we successfully detected (e.g. in CI's PATH) and
-        // got an empty Vec, or detection failed but returned empty
-        // (the trait implementation always returns Ok for missing
-        // override_cmd). Either way, no error variant.
         assert!(
             err.is_none(),
             "missing compositor CLI must not error: {err:?}"
         );
-        let _ = v; // size unspecified — depends on the host's PATH
+        assert!(
+            v.is_empty(),
+            "a source with no CLI must report no outputs, got {v:?}"
+        );
     }
 }

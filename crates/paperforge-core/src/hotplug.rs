@@ -74,6 +74,17 @@ impl CompositorHotplugSource {
         }
     }
 
+    /// A source with no compositor CLI configured — the "nothing
+    /// configured" state.
+    ///
+    /// `detect()` returns this on a host without a compositor CLI, but
+    /// on a host that HAS one it returns a source bound to that CLI.
+    /// Tests that exercise the "nothing configured" path use this
+    /// constructor, so the outcome does not depend on the host's PATH.
+    pub fn without_cmd() -> Self {
+        Self { override_cmd: None }
+    }
+
     /// Force a specific (cmd, args_prefix) — used by tests.
     pub fn with_cmd(cmd: String, args: Vec<String>) -> Self {
         Self {
@@ -360,6 +371,12 @@ mod tests {
     fn compositor_source_with_cmd_is_available() {
         let s = CompositorHotplugSource::with_cmd("echo".into(), vec![]);
         assert!(s.is_available());
+    }
+
+    #[test]
+    fn compositor_source_without_cmd_is_not_available() {
+        let s = CompositorHotplugSource::without_cmd();
+        assert!(!s.is_available());
     }
 
     #[test]
