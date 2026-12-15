@@ -130,34 +130,91 @@ jobs:
           ./target/release/paperforge paths
 
   # ============================================================================
-  # Realtime job — runs on the dedicated paperforge self-hosted runner on the
-  # VPS. Validates paths that GitHub-hosted ubuntu-latest cannot:
-  #   - Real LWE + niri + 3-monitor wiring (DP-1, eDP-1, HDMI-A-1)
-  #   - D-Bus / zbus mpsc round-trip (the 4 tests that hang on PR #12 wedge)
-  #   - Playlist rotation smoke (paperforge-rotate.sh dry-run)
+  # build-vps — build release en el runner dedicado del VPS.
   #
-  # Triggers:
-  #   - workflow_dispatch (manual, with optional `focus` and `full_realtime`)
-  #   - schedule (nightly 03:00 UTC)
-  #   - NOT push / NOT pull_request (too expensive for the feedback loop;
-  #     GitHub-hosted catches regressions on those)
+  # Por qué un job aparte y no el `build` de ubuntu-latest:
+  #   - La carga pesada de compilación sale del portátil del operador y del
+  #     runner de GitHub; el VPS tiene 8 núcleos EPYC y 31 GiB.
+  #   - El resultado (el binario `paperforge`) vuelve como artefacto, así que
+  #     el VPS es un *productor de artefactos*, no un simple caché.
   #
-  # Security:
-  #   - Labels are explicit: `self-hosted, paperforge, linux, X64` — the
-  #     `paperforge` label scopes this job to the dedicated runner. The bare
-  #     `self-hosted` label is a footgun that grabs every shared runner in the
-  #     org; never use it alone.
-  #   - No `pull_request` trigger on this job, so PRs from forks can never
-  #     trigger code execution on our VPS.
+  # Los crates GUI (`paperforge-gui` = Dioxus/webkit2gtk y `paperforge-gpu` =
+  # GPUI) quedan fuera a propósito: el runner del VPS no tiene sus system
+  # deps y `paperforge-gpu` falla al enlazar ("linking with `cc` failed").
+  # Esos crates los compila y prueba el job `build`/`test` de ubuntu-latest,
+  # que sí instala las deps.
+  # ============================================================================
+  build-vps:
+    name: build (VPS runner)
+    runs-on: [self-hosted, paperforge, linux, X64]
+    timeout-minutes: 45
+    concurrency:
+      group: build-vps-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      # El VPS es un host de producción: 4 de los 8 cores se dejan libres.
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ runner.os }}-paperforge-build
+      - name: Build release (workspace sin los crates GUI)
+        run: cargo build --release --locked --workspace --exclude paperforge-gui --exclude paperforge-gpu
+      - name: Smoke test (binary runs)
+        run: |
+          ./target/release/paperforge --version
+          ./target/release/paperforge paths
+      - name: Upload the built binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: paperforge-bin-vps
+          path: target/release/paperforge
+          if-no-files-found: error
+          retention-days: 14
+
+  # ============================================================================
+  # Realtime job — AHORA corre en el runner del PORTÁTIL, no en el del VPS.
+  #
+  # Por qué cambió de runner (esto es la corrección de fondo, no un ajuste
+  # cosmético): el job declara validar "Real LWE + niri + 3-monitor wiring
+  # (DP-1, eDP-1, HDMI-A-1)". Esos tres monitores y el compositor niri están
+  # en el PORTÁTIL; el VPS no tiene niri ni `linux-wallpaperengine`. Es decir:
+  # el job llevaba 30+ noches claiming validar un entorno que no existe donde
+  # corría, mientras compilaba 6 crates (2 de ellos GUI, uno de ellos
+  # imposible de enlazar allí) para probar un solo crate.
+  #
+  # En el portátil:
+  #   - niri + linux-wallpaperengine están instalados,
+  #   - `paperforge-rotate.sh --dry-run` ve los 3 outputs reales,
+  #   - las 4 pruebas realtime (zbus mpsc contra un proceso LWE real) sí
+  #     pueden ejecutarse de verdad.
+  #
+  # Seguridad:
+  #   - Labels explícitos: `self-hosted, paperforge-local, linux, X64`. El
+  #     label `paperforge-local` lo distingue del runner del VPS (`paperforge`).
+  #     El `self-hosted` a secas es un footgun: agarra cualquier runner del
+  #     org.
+  #   - `pull_request` sólo corre si el PR viene del MISMO repo. Un PR de un
+  #     fork ejecutaría código arbitrario en el portátil del operador (que
+  #     tiene niri, LWE y su sesión), así que queda fuera.
   # ============================================================================
   realtime:
-    name: realtime (self-hosted)
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
-    runs-on: [self-hosted, paperforge, linux, X64]
-    timeout-minutes: 30
+    name: realtime (laptop runner)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, paperforge-local, linux, X64]
+    timeout-minutes: 45
     concurrency:
       group: realtime-${{ github.ref }}
       cancel-in-progress: false
+    env:
+      # El portátil es la máquina de trabajo del operador: 4 jobs y no 12,
+      # y el runner va con Nice=10 + MemoryMax.
+      CARGO_BUILD_JOBS: 4
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -166,55 +223,35 @@ jobs:
           # Cache lives on the runner's persistent target/ dir; share by
           # workspace path so multiple jobs reuse the same cache.
           shared-key: ${{ runner.os }}-paperforge-realtime
-      - name: Install system dependencies (GUI scaffold)
-        # The realtime job does `cargo test --all` which compiles every
-        # crate in the workspace including paperforge-gui (Dioxus
-        # scaffold). The GUI crate links against glib-2.0/gobject-2.0
-        # via pkg-config, so the deps must be present on the runner
-        # host. The github-hosted jobs install these per-run; the
-        # self-hosted runner needs them once-and-for-all via apt-get.
-        # Equivalent block as the `clippy` / `test` / `build` jobs.
-        # Best-effort: if `sudo -n` (non-interactive sudo) fails because
-        # the runner user lacks NOPASSWD, we assume the deps are
-        # already pre-installed on the host (the operator installed
-        # them manually with `apt-get install -y ...`).
+      - name: Probe the runtime (niri + LWE + outputs)
         run: |
-          if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-            sudo -n apt-get update
-            sudo -n apt-get install -y --no-install-recommends \
-              libglib2.0-dev \
-              libgtk-3-dev \
-              libwebkit2gtk-4.1-dev \
-              libayatana-appindicator3-dev \
-              librsvg2-dev \
-              libsoup-3.0-dev \
-              libxdo-dev \
-              libxkbcommon-x11-dev
-          else
-            echo "info: sudo -n unavailable — assuming deps are pre-installed on the runner host"
-            for pkg in libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
-                       libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libxdo-dev; do
-              if dpkg -s "$pkg" >/dev/null 2>&1; then
-                echo "  ok: $pkg already installed"
-              else
-                echo "  MISSING: $pkg (must be installed on the runner host with: apt-get install -y $pkg)"
-              fi
-            done
-          fi
-      - name: Probe environment
-        run: |
+          set -uo pipefail
           echo "::group::runtime probe"
           uname -a
           cargo --version
           rustc --version
-          # Spot-check LWE binary — the realtime tests assume it's installed.
-          command -v linux-wallpaperengine || echo "WARN: linux-wallpaperengine not in PATH"
-          # niri config detection — the daemon tests query this via IPC.
-          command -v niri || echo "INFO: niri not present in this runner (some tests skip)"
+          # El socket de niri lleva el PID de niri en el nombre (cambia al
+          # reiniciar el compositor): se descubre en runtime, no se fija.
+          sock=$(ls -t "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/niri.wayland-*.sock 2>/dev/null | head -1 || true)
+          if [ -n "$sock" ]; then
+            echo "NIRI_SOCKET=$sock" >> "$GITHUB_ENV"
+            echo "niri socket: $sock"
+            niri msg outputs || echo "WARN: niri no responde al socket"
+          else
+            echo "WARN: no hay socket de niri en ${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          fi
+          # LWE es el proceso que el governor pausa/reanuda: si no está, las
+          # pruebas realtime pierden su objeto real.
+          if command -v linux-wallpaperengine >/dev/null 2>&1; then
+            echo "LWE: $(command -v linux-wallpaperengine)"
+          else
+            echo "WARN: linux-wallpaperengine not in PATH"
+          fi
           echo "::endgroup::"
-      - name: Run unit + integration tests
+      - name: Run unit + integration tests (workspace sin los crates GUI)
         run: |
-          cargo test --all --no-fail-fast \
+          cargo test --workspace --exclude paperforge-gui --exclude paperforge-gpu \
+            --no-fail-fast \
             ${{ inputs.focus && format('-- {0}', inputs.focus) || '' }}
       - name: Run realtime (real-process) tests
         if: inputs.full_realtime == true || github.event_name == 'schedule'
@@ -234,8 +271,8 @@ jobs:
           # Verify the rotation script parses the runtime config and would
           # advance state correctly. The script is operator-local on the
           # runner host (not installed by this workflow); if absent, we
-          # skip cleanly. Real apply requires a live niri output, which
-          # CI doesn't have — but the dry-run path is exercised.
+          # skip cleanly. The dry-run path is exercised against the real
+          # outputs of the laptop (DP-1 / eDP-1 / HDMI-A-1).
           if command -v paperforge-rotate.sh > /dev/null 2>&1; then
             paperforge-rotate.sh --dry-run
           else
