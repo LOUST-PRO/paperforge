@@ -5,9 +5,10 @@
 > 📖 **Workspace overview & install**: see the [main README](https://github.com/LOUST-PRO/paperforge).
 
 `linux-wallpaperengine` runs **one process per monitor** (`--screen-root
-<output>`). Three animated wallpapers at 30 FPS cost real GPU time and VRAM
-on a laptop whose battery is already complaining. This governor watches what
-is actually on screen and pauses the wallpapers that nobody is looking at.
+<output>`). Three animated wallpapers at 30 FPS cost real GPU time and VRAM —
+on a battery-powered or integrated GPU that shows up as lost battery life, and
+on any machine as a fan that spins up. This governor watches what is actually
+on screen and pauses the wallpapers that nobody is looking at.
 
 It is a **complementary crate** of the `paperforge` workspace: the library
 lives in `paperforge-core`, the decision rules live here.
@@ -30,7 +31,7 @@ Pausing means `SIGSTOP` to that monitor's wallpaper process: it keeps the
 
 An earlier design paused *every* wallpaper as soon as it saw a game, no
 matter which monitor was being watched: a fullscreen game on the external
-display also froze the laptop panel, where the wallpaper *was* visible.
+display also froze the secondary panel, where the wallpaper *was* visible.
 
 ## Rules
 
@@ -116,7 +117,7 @@ Everything is read from the environment.
 | `PAPERFORGE_GOV_GPU_BUSY_LIMIT` | `90` | iGPU busy, in % |
 | `PAPERFORGE_GOV_ROTATE_SCRIPT` | *(unset)* | path of the wallpaper rotation script, used by the release level |
 
-### Migration from the standalone `lzt-wallpaper-governor`
+### Migration from the standalone binary
 
 The daemon was a standalone binary; it is now a crate of this workspace.
 The variables were renamed to the workspace prefix:
@@ -139,9 +140,9 @@ The variables were renamed to the workspace prefix:
 
 Two defaults changed on purpose: `PAPERFORGE_GOV_EXTREME` now defaults to
 `0` (on the reference host the io PSI sits at 15-40 % under normal load, so
-the trigger was a constant of the machine rather than an event), and the
+the trigger measured a property of the machine rather than an event), and the
 rotation script is no longer hardcoded — the release level stays inert until
-the operator points it at a script.
+a script is configured.
 
 ## CLI
 
@@ -210,7 +211,7 @@ the scan excludes its own PID.
 - The wallpaper engine is identified by its **argv[0]**, never by "the
   command line contains the string". A shell that merely mentions the binary
   is not a wallpaper engine — matching on "contains" used to `SIGSTOP` the
-  operator's own terminals.
+  user's own terminals.
 - The compile patterns are matched **literally**. `pgrep -f` treated its
   pattern as an ERE, so `/usr/bin/g++` also matched `/usr/bin/gpg-agent`,
   `/usr/bin/ghostty` and `/usr/bin/gnome-keyring-daemon`, and `/usr/bin/c++`

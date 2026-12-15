@@ -130,29 +130,29 @@ jobs:
           ./target/release/paperforge paths
 
   # ============================================================================
-  # build-vps — build release en el runner dedicado del VPS.
+  # build-builder — release build on the dedicated self-hosted builder.
   #
-  # Por qué un job aparte y no el `build` de ubuntu-latest:
-  #   - La carga pesada de compilación sale del portátil del operador y del
-  #     runner de GitHub; el VPS tiene 8 núcleos EPYC y 31 GiB.
-  #   - El resultado (el binario `paperforge`) vuelve como artefacto, así que
-  #     el VPS es un *productor de artefactos*, no un simple caché.
+  # Why a separate job instead of the `build` job on ubuntu-latest:
+  #   - The heavy compilation load runs on a self-hosted builder instead of
+  #     on the GitHub-hosted runners.
+  #   - The result (the `paperforge` binary) comes back as an artifact, so the
+  #     builder is an *artifact producer*, not just a cache.
   #
-  # Los crates GUI (`paperforge-gui` = Dioxus/webkit2gtk y `paperforge-gpu` =
-  # GPUI) quedan fuera a propósito: el runner del VPS no tiene sus system
-  # deps y `paperforge-gpu` falla al enlazar ("linking with `cc` failed").
-  # Esos crates los compila y prueba el job `build`/`test` de ubuntu-latest,
-  # que sí instala las deps.
+  # The GUI crates (`paperforge-gui` = Dioxus/webkit2gtk and `paperforge-gpu` =
+  # GPUI) are excluded on purpose: the builder has no system deps for them
+  # and `paperforge-gpu` fails to link ("linking with `cc` failed"). Those
+  # crates are built and tested by the `build`/`test` jobs on ubuntu-latest,
+  # which do install the deps.
   # ============================================================================
-  build-vps:
-    name: build (VPS runner)
+  build-builder:
+    name: build (self-hosted builder)
     runs-on: [self-hosted, paperforge, linux, X64]
     timeout-minutes: 45
     concurrency:
-      group: build-vps-${{ github.ref }}
+      group: build-builder-${{ github.ref }}
       cancel-in-progress: true
     env:
-      # El VPS es un host de producción: 4 de los 8 cores se dejan libres.
+      # The builder is shared infrastructure: this job must not saturate it.
       CARGO_BUILD_JOBS: 4
     steps:
       - uses: actions/checkout@v4
@@ -169,39 +169,36 @@ jobs:
       - name: Upload the built binary
         uses: actions/upload-artifact@v4
         with:
-          name: paperforge-bin-vps
+          name: paperforge-bin-builder
           path: target/release/paperforge
           if-no-files-found: error
           retention-days: 14
 
   # ============================================================================
-  # Realtime job — AHORA corre en el runner del PORTÁTIL, no en el del VPS.
+  # Realtime job — runs on the dedicated self-hosted workstation runner.
   #
-  # Por qué cambió de runner (esto es la corrección de fondo, no un ajuste
-  # cosmético): el job declara validar "Real LWE + niri + 3-monitor wiring
-  # (DP-1, eDP-1, HDMI-A-1)". Esos tres monitores y el compositor niri están
-  # en el PORTÁTIL; el VPS no tiene niri ni `linux-wallpaperengine`. Es decir:
-  # el job llevaba 30+ noches claiming validar un entorno que no existe donde
-  # corría, mientras compilaba 6 crates (2 de ellos GUI, uno de ellos
-  # imposible de enlazar allí) para probar un solo crate.
+  # Why it lives on its own runner: the job validates against a live Wayland
+  # session (compositor + linux-wallpaperengine + real outputs), which only
+  # exists on the workstation runner. The builder runner is headless, so this
+  # job could never have produced its real subject there.
   #
-  # En el portátil:
-  #   - niri + linux-wallpaperengine están instalados,
-  #   - `paperforge-rotate.sh --dry-run` ve los 3 outputs reales,
-  #   - las 4 pruebas realtime (zbus mpsc contra un proceso LWE real) sí
-  #     pueden ejecutarse de verdad.
+  # On the workstation runner:
+  #   - the compositor and linux-wallpaperengine are installed,
+  #   - `paperforge-rotate.sh --dry-run` sees the real outputs,
+  #   - the 4 realtime tests (zbus mpsc against a live LWE process) can
+  #     actually run.
   #
-  # Seguridad:
-  #   - Labels explícitos: `self-hosted, paperforge-local, linux, X64`. El
-  #     label `paperforge-local` lo distingue del runner del VPS (`paperforge`).
-  #     El `self-hosted` a secas es un footgun: agarra cualquier runner del
-  #     org.
-  #   - `pull_request` sólo corre si el PR viene del MISMO repo. Un PR de un
-  #     fork ejecutaría código arbitrario en el portátil del operador (que
-  #     tiene niri, LWE y su sesión), así que queda fuera.
+  # Safety:
+  #   - Explicit labels: `self-hosted, paperforge-local, linux, X64`. The
+  #     `paperforge-local` label distinguishes it from the builder runner
+  #     (`paperforge`). Bare `self-hosted` is a footgun: it grabs every
+  #     runner in the org.
+  #   - `pull_request` only runs when the PR comes from the SAME repo. A PR
+  #     from a fork would execute arbitrary code on the workstation runner
+  #     (which has a live session), so it is left out.
   # ============================================================================
   realtime:
-    name: realtime (laptop runner)
+    name: realtime (self-hosted workstation)
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||
@@ -212,8 +209,8 @@ jobs:
       group: realtime-${{ github.ref }}
       cancel-in-progress: false
     env:
-      # El portátil es la máquina de trabajo del operador: 4 jobs y no 12,
-      # y el runner va con Nice=10 + MemoryMax.
+      # The workstation runner hosts an interactive session: fewer parallel
+      # jobs, and the runner itself runs with Nice=10 + MemoryMax.
       CARGO_BUILD_JOBS: 4
     steps:
       - uses: actions/checkout@v4
@@ -230,8 +227,9 @@ jobs:
           uname -a
           cargo --version
           rustc --version
-          # El socket de niri lleva el PID de niri en el nombre (cambia al
-          # reiniciar el compositor): se descubre en runtime, no se fija.
+          # The compositor socket carries the compositor PID in its name (it
+          # changes when the compositor restarts): discover it at runtime
+          # instead of hard-coding it.
           sock=$(ls -t "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/niri.wayland-*.sock 2>/dev/null | head -1 || true)
           if [ -n "$sock" ]; then
             echo "NIRI_SOCKET=$sock" >> "$GITHUB_ENV"
@@ -240,8 +238,8 @@ jobs:
           else
             echo "WARN: no hay socket de niri en ${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
           fi
-          # LWE es el proceso que el governor pausa/reanuda: si no está, las
-          # pruebas realtime pierden su objeto real.
+          # LWE is the process the governor pauses/resumes: without it the
+          # realtime tests lose their real subject.
           if command -v linux-wallpaperengine >/dev/null 2>&1; then
             echo "LWE: $(command -v linux-wallpaperengine)"
           else
@@ -256,10 +254,9 @@ jobs:
       - name: Run realtime (real-process) tests
         if: inputs.full_realtime == true || github.event_name == 'schedule'
         run: |
-          # PR #12 mpsc wedge — these tests must be run on the real runner
-          # because they touch zbus mpsc channels against an actual LWE
-          # process. Filter list mirrors the known-hung set documented in
-          # memory `paperforge-fase3-pool-wiring-2026-07-30`.
+          # These tests must run on the real runner because they touch zbus
+          # mpsc channels against an actual LWE process. The filter list
+          # mirrors the known-hung set for that mpsc wedge.
           cargo test -p paperforge-core --lib --no-fail-fast -- \
             --include-ignored \
             reconcile_outputs_respawns_only_dead_pids \
@@ -269,10 +266,10 @@ jobs:
       - name: Rotation script dry-run
         run: |
           # Verify the rotation script parses the runtime config and would
-          # advance state correctly. The script is operator-local on the
-          # runner host (not installed by this workflow); if absent, we
-          # skip cleanly. The dry-run path is exercised against the real
-          # outputs of the laptop (DP-1 / eDP-1 / HDMI-A-1).
+          # advance state correctly. The script is provided by the runner
+          # host (not installed by this workflow); if absent, we skip
+          # cleanly. The dry-run path is exercised against the real outputs
+          # of the workstation.
           if command -v paperforge-rotate.sh > /dev/null 2>&1; then
             paperforge-rotate.sh --dry-run
           else

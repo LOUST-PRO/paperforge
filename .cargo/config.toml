@@ -2,16 +2,16 @@
 #
 # Why this file exists (separate from `~/.cargo/config.toml`):
 #   The user-level config has `jobs = 4` and `debug = 0` for dev —
-#   those are personal hardware choices. Release build settings are
+#   those are per-machine choices. Release build settings are
 #   a project decision: they affect CI, downstream packagers, and
 #   every `cargo build --release` invocation in this repo.
 #
 # This file applies to anyone building paperforge, including:
 #   - GitHub Actions CI (releases need determinism)
-#   - The operator's laptop (low-peak-RSS builds)
+#   - Local development machines (low-peak-RSS builds)
 #   - `make build-gui` and `make build-gui-low-mem` Makefile targets
 #
-# For per-laptop hardware-specific knobs (e.g. `CARGO_BUILD_JOBS=N`
+# For per-machine hardware-specific knobs (e.g. `CARGO_BUILD_JOBS=N`
 # env var, custom `[target.x86_64-unknown-linux-musl]` linker),
 # keep those in the user-level `~/.cargo/config.toml`.
 
@@ -28,7 +28,7 @@
 #     knob for peak memory on multi-core machines.
 #
 #     Cost: ~30% slower wall-clock release build. For a hobby OSS with
-#     one binary, this is acceptable. Operators on fast hardware who
+#     one binary, this is acceptable. Users on fast hardware who
 #     prefer speed can override with `--config "profile.release.codegen-units=16"`.
 #
 #   lto = "thin"
@@ -48,8 +48,8 @@
 #
 # What's NOT here:
 #   - `debuginfo = 0` — kept opt-in via `make build-gui-low-mem`. For
-#     CI smoke builds the debug info is useful for stack traces; the
-#     operator's laptop can strip on demand.
+#     CI smoke builds the debug info is useful for stack traces; a
+#     local build can strip on demand.
 #   - `panic = "abort"` — too aggressive; we want unwinding for the
 #     daemon's error propagation.
 #   - `opt-level = "z"` / `"s"` — too aggressive for a wallpaper daemon
