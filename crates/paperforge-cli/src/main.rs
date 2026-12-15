@@ -1244,6 +1244,11 @@ async fn adopt_existing_lwes(daemon: &PaperforgeDaemon) -> anyhow::Result<()> {
         return Ok(());
     }
 
+    // Resolve the Steam Workshop roots for the current user once. A
+    // fixed path would only ever match on the machine it was
+    // written on.
+    let workshop_roots = paperforge_core::paths::default_paths().workshop_roots;
+
     let mut adopted = 0usize;
     for entry in std::fs::read_dir("/proc").context("reading /proc")? {
         let Ok(entry) = entry else { continue };
@@ -1300,13 +1305,15 @@ async fn adopt_existing_lwes(daemon: &PaperforgeDaemon) -> anyhow::Result<()> {
         if !known.contains(&out.to_string()) {
             continue;
         }
-        // Map numeric content id to workshop path.
-        let scene_path = std::path::PathBuf::from(format!(
-            "/home/lou/.steam/root/steamapps/workshop/content/431960/{bg}"
-        ));
-        if !scene_path.is_dir() {
+        // Map numeric content id to a Workshop scene path under one
+        // of the detected roots.
+        let Some(scene_path) = workshop_roots
+            .iter()
+            .map(|root| root.join(bg))
+            .find(|p| p.is_dir())
+        else {
             continue;
-        }
+        };
         // Adopt via the backend's `bind_external_pid`. Idempotent:
         // refuses to clobber a still-running daemon-owned pid.
         let did = daemon.bind_external_pid(out, &scene_path, pid).await;
