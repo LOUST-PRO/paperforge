@@ -97,7 +97,7 @@ pub fn PreviewPane(entry: Option<WallpaperEntry>, cache_dir: PathBuf) -> Element
                         div { "No preview available" }
                         div {
                             style: "font-size: 0.75rem; margin-top: 0.4rem; color: #6e7681;",
-                            "Workshop scenes ship a preview.jpg; loose videos get ffmpeg first-frame in PR 8.3."
+                            "Workshop scenes ship a preview.jpg; loose videos get an ffmpeg first-frame."
                         }
                     }
                 },
