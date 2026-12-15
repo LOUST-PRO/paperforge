@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn basename_extracts_filename() {
-        let p = std::path::PathBuf::from("/home/lou/wallpapers/forest.jpg");
+        let p = std::path::PathBuf::from("/home/user/wallpapers/forest.jpg");
         assert_eq!(basename(&p), "forest.jpg");
     }
 

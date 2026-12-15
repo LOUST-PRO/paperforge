@@ -45,7 +45,7 @@ struct Cli {
     playlist_dir: Option<PathBuf>,
 
     /// Override the rotate.sh orchestrator path.
-    /// Defaults to `/home/lou/.local/bin/paperforge-rotate.sh`.
+    /// Defaults to `$HOME/.local/bin/paperforge-rotate.sh`.
     #[arg(long = "rotate-bin", value_name = "PATH")]
     rotate_bin: Option<PathBuf>,
 }
@@ -461,9 +461,15 @@ async fn main() -> Result<()> {
         })
         .context("couldn't resolve playlist_dir (no --playlist-dir, $PAPERFORGE_PLAYLISTS, or $XDG_CONFIG_HOME)")?;
 
-    let rotate_bin: PathBuf = cli
-        .rotate_bin
-        .unwrap_or_else(|| PathBuf::from("/home/lou/.local/bin/paperforge-rotate.sh"));
+    // The rotate script is installed per-user, so default to the
+    // user's own bin dir rather than a fixed path.
+    let rotate_bin: PathBuf = cli.rotate_bin.unwrap_or_else(|| {
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".local")
+            .join("bin")
+            .join("paperforge-rotate.sh")
+    });
 
     if !rotate_bin.exists() {
         anyhow::bail!("rotate_bin not found at {:?}", rotate_bin);

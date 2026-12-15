@@ -14,10 +14,10 @@ use std::process::{Child, Stdio};
 ///
 /// A "big-ish" literal such as `2_999_999` is NOT unreachable: it is
 /// a perfectly allocatable PID on any host whose `pid_max` is the
-/// 64-bit default of 4 Mi — including the operator's laptop. Using
-/// one made the tests host-dependent (the same test passed on a CI
-/// runner with `pid_max` 32 768 and failed locally) and made a dead
-/// PID that happened to be alive invisible to `prune_dead_pids`.
+/// 64-bit default of 4 Mi — including a laptop. Using one made the
+/// tests host-dependent (the same test passed on a CI runner with
+/// `pid_max` 32 768 and failed locally) and made a dead PID that
+/// happened to be alive invisible to `prune_dead_pids`.
 ///
 /// If a test needs a PID that *was* alive (so the number could be
 /// recycled by the kernel), spawn a real child, kill it and `wait()`
@@ -118,11 +118,11 @@ pub fn unique_path(label: &str, ext: &str) -> PathBuf {
 /// `ETXTBSY` ("Text file busy").
 ///
 /// That is exactly the failure this suite hit: it appeared only when
-/// several test binaries ran the same suite concurrently (the local
-/// run plus the self-hosted CI runner on the same laptop), it rotated
-/// between different call sites, and making the *paths* unique did
-/// not help — the collision is between the writer and an unrelated
-/// `fork()`, not between two writers of the same path.
+/// several test binaries ran the same suite concurrently (a local run
+/// plus a CI runner on the same machine), it rotated between
+/// different call sites, and making the *paths* unique did not help —
+/// the collision is between the writer and an unrelated `fork()`, not
+/// between two writers of the same path.
 ///
 /// The reproduction is deterministic: open the file for writing,
 /// `fork()` (the child keeps the inherited fd without `exec`ing),

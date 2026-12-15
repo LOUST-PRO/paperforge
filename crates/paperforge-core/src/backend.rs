@@ -438,7 +438,7 @@ pub async fn soft_pause_cycle_pool(
 /// is the content_id.
 ///
 /// Returns `None` for:
-/// - non-Workshop paths (e.g. `/home/lou/.local/share/backgrounds/foo.jpg`)
+/// - non-Workshop paths (e.g. `/home/user/.local/share/backgrounds/foo.jpg`)
 /// - Workshop paths whose content_id is not all-decimal
 /// - relative paths (Steam Workshop scenes are always absolute on
 ///   a real Steam install)
@@ -451,7 +451,7 @@ pub(crate) fn workshop_content_id(scene: &Path) -> Option<String> {
     }
 
     // Components in reverse order, oldest → newest:
-    //   /home/lou/.steam/.../workshop/content/431960/850994960
+    //   /home/user/.steam/.../workshop/content/431960/850994960
     //   [..., "content", "431960", "850994960"]
     //   [..., "workshop", ...] ← ancestor marker
     let comps: Vec<_> = scene.components().collect();
@@ -2464,7 +2464,7 @@ mod tests {
     #[test]
     fn workshop_content_id_extracts_from_steam_layout() {
         // The canonical Steam Workshop layout:
-        let p = Path::new("/home/lou/.steam/root/steamapps/workshop/content/431960/850994960");
+        let p = Path::new("/home/user/.steam/root/steamapps/workshop/content/431960/850994960");
         assert_eq!(workshop_content_id(p).as_deref(), Some("850994960"));
     }
 
@@ -2479,7 +2479,7 @@ mod tests {
 
     #[test]
     fn workshop_content_id_rejects_loose_images() {
-        let p = Path::new("/home/lou/.local/share/backgrounds/foo.jpg");
+        let p = Path::new("/home/user/.local/share/backgrounds/foo.jpg");
         assert_eq!(workshop_content_id(p), None);
     }
 
@@ -2492,14 +2492,14 @@ mod tests {
     #[test]
     fn workshop_content_id_rejects_non_numeric_segments() {
         // Missing workshop/content markers entirely.
-        let p = Path::new("/home/lou/garbage/content/431960/850994960");
+        let p = Path::new("/home/user/garbage/content/431960/850994960");
         assert_eq!(workshop_content_id(p), None);
         // content_id is alphabetic, not numeric.
-        let p = Path::new("/home/lou/.steam/root/steamapps/workshop/content/431960/scene-foo");
+        let p = Path::new("/home/user/.steam/root/steamapps/workshop/content/431960/scene-foo");
         assert_eq!(workshop_content_id(p), None);
         // appid is alphabetic.
         let p = Path::new(
-            "/home/lou/.steam/root/steamapps/workshop/content/wallpaper-engine/850994960",
+            "/home/user/.steam/root/steamapps/workshop/content/wallpaper-engine/850994960",
         );
         assert_eq!(workshop_content_id(p), None);
     }
@@ -3596,11 +3596,11 @@ mod tests {
             let mut scenes = backend.per_output_scenes.lock().await;
             scenes.insert(
                 "DP-1".to_string(),
-                PathBuf::from("/home/lou/steam/workshop/content/431960/111"),
+                PathBuf::from("/home/user/steam/workshop/content/431960/111"),
             );
             scenes.insert(
                 "HDMI-A-1".to_string(),
-                PathBuf::from("/home/lou/steam/workshop/content/431960/222"),
+                PathBuf::from("/home/user/steam/workshop/content/431960/222"),
             );
         }
         let snapshot = backend.last_known_scenes().await;

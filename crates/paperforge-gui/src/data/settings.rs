@@ -103,11 +103,11 @@ mod tests {
         let mut cfg = empty_cfg();
         assert!(push_extra_source(
             &mut cfg,
-            PathBuf::from("/home/lou/Wallpapers")
+            PathBuf::from("/home/user/Wallpapers")
         ));
         assert!(!push_extra_source(
             &mut cfg,
-            PathBuf::from("/home/lou/Wallpapers")
+            PathBuf::from("/home/user/Wallpapers")
         ));
         assert_eq!(cfg.extra_sources.len(), 1);
     }
@@ -117,11 +117,11 @@ mod tests {
         let mut cfg = empty_cfg();
         assert!(push_extra_source(
             &mut cfg,
-            PathBuf::from("/home/lou/Wallpapers")
+            PathBuf::from("/home/user/Wallpapers")
         ));
         assert!(!push_extra_source(
             &mut cfg,
-            PathBuf::from("/home/lou/Wallpapers/")
+            PathBuf::from("/home/user/Wallpapers/")
         ));
         assert_eq!(cfg.extra_sources.len(), 1);
     }
@@ -138,16 +138,16 @@ mod tests {
     fn merge_inventory_roots_prefers_detected_then_appends_extra() {
         let detected = WorkshopPaths {
             workshop_roots: vec![PathBuf::from("/workshop")],
-            local_roots: vec![PathBuf::from("/home/lou/Wallpapers")],
+            local_roots: vec![PathBuf::from("/home/user/Wallpapers")],
         };
         let extra = vec![
-            PathBuf::from("/home/lou/Wallpapers"),
+            PathBuf::from("/home/user/Wallpapers"),
             PathBuf::from("/data/wps"),
         ];
         let merged = merge_inventory_roots(&detected, &extra);
         assert_eq!(merged.len(), 3); // deduped locally
         assert_eq!(merged[0], PathBuf::from("/workshop"));
-        assert_eq!(merged[1], PathBuf::from("/home/lou/Wallpapers"));
+        assert_eq!(merged[1], PathBuf::from("/home/user/Wallpapers"));
         assert!(merged.contains(&PathBuf::from("/data/wps")));
     }
 }
