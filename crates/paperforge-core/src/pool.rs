@@ -682,12 +682,31 @@ impl LweSinglePool {
         // rejects it as not-LWE — falsely flagging the fresh
         // spawn as dead-in-grace.
         //
-        // 50 ms is enough under normal scheduler conditions for
-        // either path to land its cmdline update. Even when the
-        // caller requested `grace_ms = 0` for the v0.1 kill-first
-        // semantics, we still need this minimum settle for the
-        // post-spawn state check to be meaningful.
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // A fixed sleep is a guess: on a loaded host (a busy CI
+        // runner, a saturated machine) the child can need longer
+        // than the guess to be scheduled and exec'd, and the
+        // transition then aborts with "new LWE died during
+        // transition grace" for a process that is alive. Wait for
+        // the identity to settle instead, bounded by a ceiling so a
+        // process that never becomes an LWE still fails fast.
+        //
+        // The ceiling does not extend the overlap window: it only
+        // bounds how long we wait for the *new* process to identify
+        // itself, before the grace sleep and the kill of the old
+        // one.
+        const SETTLE_MAX_MS: u64 = 500;
+        let settled = crate::backend::wait_for_backend_identity(
+            new_pid,
+            crate::backend::BackendKind::LinuxWallpaperEngine,
+            std::time::Duration::from_millis(SETTLE_MAX_MS),
+        )
+        .await;
+        if !settled {
+            tracing::debug!(
+                target: "paperforge",
+                "new LWE (pid={new_pid}) did not settle into the expected command line within {SETTLE_MAX_MS} ms",
+            );
+        }
 
         // Step 2: wait for the grace window. The new LWE has this
         // long to initialize WebGL, load the scene, and render its
@@ -724,25 +743,34 @@ impl LweSinglePool {
                 // can pick up from it. Per the spec we emit the
                 // transition log with new_pid = None so the
                 // operator can grep for the abort.
+                //
+                // A process that is still alive but never showed
+                // the expected command line is a different fault
+                // (wrong binary, a wrapper that renames itself to
+                // something else) — report it as such instead of
+                // calling it dead.
+                let alive = crate::backend::pid_alive_quick(new_pid);
+                let reason = if alive {
+                    format!(
+                        "new LWE (pid={new_pid}) never exposed the expected \
+                         command line; old process preserved"
+                    )
+                } else {
+                    format!(
+                        "new LWE (pid={new_pid}) died during transition grace \
+                         ({grace_ms} ms); old process preserved"
+                    )
+                };
                 let _ = kill(Pid::from_raw(new_pid), Signal::SIGKILL);
                 let _ = new_child.wait();
                 timing.new_pid = None;
                 timing.log();
-                tracing::warn!(
-                    target: "paperforge",
-                    "new LWE (pid={}) died during transition grace \
-                     ({}ms); old process preserved",
-                    new_pid,
-                    grace_ms,
-                );
+                tracing::warn!(target: "paperforge", "{reason}");
                 return Err(Error::BackendFailure {
                     kind: BackendKind::LinuxWallpaperEngine
                         .process_pattern()
                         .to_string(),
-                    message: format!(
-                        "new LWE (pid={new_pid}) died during transition grace \
-                         ({grace_ms} ms); old process preserved"
-                    ),
+                    message: reason,
                 });
             }
         }
@@ -1668,6 +1696,26 @@ mod tests {
         wrapper
     }
 
+    /// Wrapper that delays its `exec -a` rename: reproduces a host
+    /// where the kernel takes noticeably longer to reflect the
+    /// post-`exec` command line (a loaded CI runner, a saturated
+    /// machine).
+    fn write_delayed_exec_wrapper(out_file: &Path, delay: &str, sleep_seconds: u64) -> PathBuf {
+        let wrapper = crate::test_support::unique_script_path("delayed-exec-wrapper");
+        let body = format!(
+            "#!/usr/bin/env bash\n\
+             # paperforge delayed-exec test wrapper\n\
+             echo $$ > {out_file}\n\
+             sleep {delay}\n\
+             exec -a linux-wallpaperengine-test /bin/sleep {sleep_seconds}\n",
+            out_file = out_file.display(),
+            delay = delay,
+            sleep_seconds = sleep_seconds,
+        );
+        crate::test_support::write_exec_script(&wrapper, &body).unwrap();
+        wrapper
+    }
+
     /// Wrapper script that dies immediately when invoked — used to
     /// exercise the abort path in `bind()`.
     fn write_dying_wrapper() -> PathBuf {
@@ -1965,12 +2013,12 @@ mod tests {
             .with_transition_grace_ms(0);
 
         let pid1 = pool.bind("DP-1", "111").await.unwrap();
-        // Give the kernel a moment to populate /proc/<pid>/cmdline
-        // AFTER the wrapper's `exec -a` (the wrapper's pre-exec
-        // sleep is 0.1s; we wait 0.5s for safety). The linter-
-        // integrated `pid_state_quick` cross-check rejects PIDs
-        // whose cmdline doesn't match the LWE pattern.
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        // The wrapper renames its argv[0] with `exec -a`; the kernel
+        // only reflects that in /proc/<pid>/cmdline once the renamed
+        // process is scheduled. Wait for the identity instead of
+        // guessing a sleep — the identity check rejects PIDs whose
+        // cmdline doesn't match the LWE pattern.
+        crate::test_support::wait_for_lwe_cmdline(pid1);
         assert_eq!(
             crate::backend::pid_state_quick(pid1, BackendKind::LinuxWallpaperEngine).unwrap(),
             BackendState::Running
@@ -1978,7 +2026,7 @@ mod tests {
 
         let pid2 = pool.bind("DP-1", "222").await.unwrap();
         assert_ne!(pid1, pid2);
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        crate::test_support::wait_for_lwe_cmdline(pid2);
 
         // With grace=0 there's no wait, so the old PID is killed
         // immediately after spawn + immediate check. pid1 should
@@ -1994,6 +2042,45 @@ mod tests {
             "new PID must be the canonical one with grace=0"
         );
         assert_eq!(pool.current_pid().await, Some(pid2));
+
+        pool.shutdown().await.unwrap();
+        let _ = std::fs::remove_file(&wrapper);
+        let _ = std::fs::remove_file(&pid_file);
+    }
+
+    /// A spawn whose `exec` lands late must not be reported as a
+    /// dead LWE.
+    ///
+    /// The wrapper delays its rename by 150 ms — longer than the
+    /// fixed settle window the pool used to wait for — which is what
+    /// a loaded host looks like. Before the settle window became a
+    /// poll, the identity check ran against the pre-`exec` command
+    /// line, the PID-recycling defence rejected it, and `bind()`
+    /// aborted with "new LWE died during transition grace" for a
+    /// process that was alive the whole time.
+    #[tokio::test]
+    async fn bind_with_delayed_exec_is_not_reported_as_dead() {
+        let pid_file =
+            std::env::temp_dir().join(format!("paperforge-delayed-{}.pid", std::process::id()));
+        let _ = std::fs::remove_file(&pid_file);
+        let wrapper = write_delayed_exec_wrapper(&pid_file, "0.15", 600);
+
+        let pool = LweSinglePool::with_binary(&wrapper)
+            .with_flags(vec![])
+            .with_transition_grace_ms(0);
+
+        let pid = pool
+            .bind("DP-1", "111")
+            .await
+            .expect("a slow exec must not be reported as a dead LWE");
+        assert!(
+            crate::backend::pid_alive_quick(pid),
+            "the spawned process must be alive after bind() returns"
+        );
+        assert_eq!(
+            crate::backend::pid_state_quick(pid, BackendKind::LinuxWallpaperEngine).unwrap(),
+            BackendState::Running
+        );
 
         pool.shutdown().await.unwrap();
         let _ = std::fs::remove_file(&wrapper);

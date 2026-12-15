@@ -91,6 +91,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for backward compatibility until 0.2.0.
 - Removed dead `unused_to_silence_warnings` fn from `cli/src/main.rs`.
 
+### Fixed
+- **A wallpaper switch no longer aborts when the new process is slow to
+  start.** `bind()` waited a fixed 50 ms after spawning the new LWE and
+  then checked that the process was the LWE. On a loaded host the child
+  can need longer than that to be scheduled and exec its binary, so the
+  check ran against the pre-`exec` command line, the PID-recycling
+  defence rejected it, and the transition aborted with "new LWE died
+  during transition grace" — for a process that was alive. The old
+  wallpaper was kept and the new one killed, so the wallpaper did not
+  change. The wait is now a poll of the condition it waits for, and the
+  failure message tells "the process died" from "the process never
+  showed the expected command line".
+
 ### Performance
 - `list_pids` no longer spawns `pgrep` subprocess — direct `/proc`
   read is ~30x faster on a ~1000 PID system.
