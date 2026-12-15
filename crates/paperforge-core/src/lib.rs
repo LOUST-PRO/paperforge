@@ -59,6 +59,7 @@ pub mod lwe_spawn;
 pub mod metrics;
 pub mod orientation;
 pub mod paths;
+pub mod placeholder;
 pub mod playlist;
 pub mod pool;
 pub mod updater;
@@ -101,6 +102,10 @@ pub use metrics::{
     MetricsSnapshot, OutputMetrics,
 };
 pub use paths::{default_paths, WorkshopPaths};
+pub use placeholder::{
+    locate_fallback_binary, renderer_for, spawn_placeholder, LastFramePlaceholder, Mode,
+    PlaceholderConfig, PlaceholderHandle, PlaceholderRenderer, SearchPaths, SolidColorPlaceholder,
+};
 pub use playlist::{Playlist, PlaylistStore};
 pub use pool::LweSinglePool;
 pub use updater::{BackupEntry, Channel, UpdateInfo, Updater, UpdaterConfig};
