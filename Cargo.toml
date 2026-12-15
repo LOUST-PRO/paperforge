@@ -5,6 +5,7 @@ members = [
     "crates/paperforge-cli",
     "crates/paperforge-governor",
     "crates/paperforge-tui", "crates/paperforge-gui", "crates/paperforge-tray", "crates/paperforge-gpu",
+    "crates/paperforge-fallback",
 ]
 
 [workspace.package]

@@ -1,0 +1,29 @@
+[package]
+name = "paperforge-fallback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+rust-version.workspace = true
+description = """
+Placeholder renderer companion binary for paperforge. Spawned by the
+daemon during the LWE startup window (200-800ms) so the operator
+never sees a grey layer-shell surface. Listens for SIGUSR1
+("LWE is ready, please release") and exits cleanly.
+"""
+
+[[bin]]
+name = "paperforge-fallback"
+path = "src/main.rs"
+
+[dependencies]
+# POSIX signal handling for SIGUSR1 (release) and SIGTERM (cancel).
+nix = { workspace = true }
+# Logging so the daemon can correlate the placeholder lifecycle
+# against the LWE spawn timeline in journald.
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
