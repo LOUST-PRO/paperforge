@@ -1,10 +1,8 @@
 //! paperforge-gpu — GPUI Niri spike
 //!
-//! Validates that GPUI 0.2.2 + gpui-component 0.5.1 compile + boot a window
+//! Validates that GPUI 0.3.0 + gpui-component 1.0.0 compile + boot a window
 //! on Niri (Wayland compositor). Adapted from the upstream
-//! `examples/hello_world` in longbridge/gpui-component v0.5.2, simplified to
-//! avoid the `gpui_platform` git dep (we use the published `gpui` crate
-//! directly so the spike compiles without cloning the Zed repo).
+//! `examples/hello_world` in GPUI 0.3.0.
 //!
 //! Run with: `cargo run -p paperforge-gpu` (requires a Wayland session).
 //!
@@ -14,14 +12,20 @@
 //! TrayIcon). If it crashes or fails to open a window, the spike blocked and
 //! we re-evaluate.
 //!
-//! API note (2026-08-25): the upstream `examples/hello_world` in
-//! longbridge/gpui-component targets 0.5.2 where `Root` implements `Styled`
-//! and accepts `.bg(...)`. In crates.io 0.5.1, `Root` does NOT expose
-//! `.bg(...)` — the background comes from `cx.theme().background` inside
-//! `Root::render` (see `gpui-component-0.5.1/src/root.rs:409`). So the
-//! hello-world skips the `.bg(...)` call here. If we need 0.5.2 features
-//! later (Sheet/Sidebar/DockArea have richer APIs in 0.5.2), we'll bump
-//! the pin and revisit.
+//! API note (2026-12-14): GPUI 0.3.0 moved the platform implementation out of
+//! the `gpui` crate. `Application::new()` is gone; the app is now built from
+//! a `Platform` via `Application::with_platform(...)`, and the published
+//! `gpui_platform` crate selects the backend for the current target (Wayland
+//! / X11 on Linux). `gpui_platform::application()` is the entry point the
+//! upstream 0.3.0 `examples/hello_world` uses, so we use it too.
+//!
+//! API note (2026-08-25): `Root` used to be the gpui-component wrapper view
+//! and, on 0.5.1, did NOT expose `.bg(...)` — the background came from
+//! `cx.theme().background` inside `Root::render`. On gpui-component 1.0.0
+//! `Root` lives in `gpui-base` and does implement `Styled`, so `.bg(...)` is
+//! available again. We still do NOT pass it: the spike keeps the
+//! theme-painted background it had on 0.5.1, so the visual output of the
+//! port does not change with the bump.
 
 use std::collections::HashMap;
 
@@ -81,28 +85,33 @@ impl Render for Example {
 }
 
 fn main() {
-    // Note: the upstream example uses `gpui_platform::application().run(...)`
-    // because gpui_platform wires the platform-specific lifecycle (Wayland /
-    // X11 / macOS) for Zed. The published `gpui::Application::new()` from
-    // crates.io already calls `current_platform(false)` internally, so for
-    // this spike we skip gpui_platform and use the public API directly.
-    Application::new().run(move |cx| {
+    // Note: since GPUI 0.3.0 the `gpui` crate no longer contains the
+    // platform backend (Wayland / X11 / macOS) — it only declares the
+    // `Platform` trait. `Application::new()` was replaced by
+    // `Application::with_platform(Rc<dyn Platform>)`, and the published
+    // `gpui_platform` crate is the one that picks the backend for the
+    // current target. `gpui_platform::application()` returns an app wired
+    // to the real (non-headless) platform, which is what this spike needs.
+    gpui_platform::application().run(move |cx| {
         // This must be called before using any GPUI Component features.
         gpui_component::init(cx);
 
-        cx.spawn(async move |cx| {
-            cx.open_window(WindowOptions::default(), |window, cx| {
-                let view = cx.new(|_| Example);
-                // Root is the first-level wrapper view on the window. It owns
-                // the Sheet / Dialog / Notification layer state. Its render
-                // (root.rs:396 in gpui-component 0.5.1) already paints the
-                // background from `cx.theme().background`, so we do NOT pass
-                // `.bg(...)` here — that API is only on 0.5.2+ where Root
-                // implements Styled.
-                cx.new(|cx| Root::new(view, window, cx))
-            })
-            .expect("Failed to open window");
+        // 0.3.0 changed `App::open_window` to return a `Task` instead of a
+        // `Result`, so the old `.expect("Failed to open window")` no longer
+        // applies. We detach the task and log the failure, mirroring the
+        // upstream 0.3.0 `examples/hello_world`.
+        cx.open_window(WindowOptions::default(), |window, cx| {
+            let view = cx.new(|_: &mut Context<Example>| Example);
+            // Root is the first-level wrapper view on the window. It owns
+            // the Sheet / Dialog / Notification layer state. We do NOT pass
+            // `.bg(...)` here: the spike keeps the theme-painted background
+            // it had on gpui-component 0.5.1 (see the API note above).
+            cx.new(|cx| Root::new(view, window, cx))
         })
-        .detach();
+        .detach_and_log_err(cx);
+
+        // Bring the window to the front on Wayland. Upstream 0.3.0 does the
+        // same; 0.2.2's `Application::new()` did it implicitly.
+        cx.activate(true);
     });
 }
