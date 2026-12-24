@@ -115,12 +115,32 @@ Everything is read from the environment.
 | `PAPERFORGE_GOV_PSI_CRITICAL` | `50` | PSI io critical threshold, in % |
 | `PAPERFORGE_GOV_VRAM_LIMIT` | `90` | iGPU VRAM used, in % |
 | `PAPERFORGE_GOV_GPU_BUSY_LIMIT` | `90` | iGPU busy, in % |
+| `PAPERFORGE_GOV_EXCLUDE_APP_IDS` | `431960` | Steam AppIDs that are **not** counted as a game (CSV) |
 | `PAPERFORGE_GOV_ROTATE_SCRIPT` | *(unset)* | path of the wallpaper rotation script, used by the release level |
+
+### The excluded Steam applications
+
+The wallpaper engine runs under Proton on Steam (app `431960`), so its
+runtime matches the game patterns: the launcher helper carries
+`Proton - Experimental/proton` and the wineserver carries `/bin/wine`.
+Without an exclusion the governor classified **its own wallpaper** as
+"a game is running" and paused every background it manages — the
+governor was stopping itself.
+
+The exclusion is by **Steam AppID**, and it propagates to the
+descendants of the launcher: the wineserver hangs from the launcher and
+its command line does not mention the AppID at all. The exclusion is
+global to the scan — a process excluded for one output is excluded for
+every output.
 
 ### Migration from the standalone binary
 
 The daemon was a standalone binary; it is now a crate of this workspace.
-The variables were renamed to the workspace prefix:
+The variables were renamed to the workspace prefix — and **both names
+are read**: the `PAPERFORGE_GOV_` name wins, the legacy `LZT_WGOV_`
+name is the fallback. A deployment that only sets the legacy name (the
+host unit and the host configuration file still do) keeps its
+configuration instead of silently falling back to the defaults.
 
 | standalone | crate |
 |---|---|
@@ -137,6 +157,7 @@ The variables were renamed to the workspace prefix:
 | `LZT_WGOV_GPU_BUSY_LIMIT` | `PAPERFORGE_GOV_GPU_BUSY_LIMIT` |
 | `LZT_WGOV_POLL_MS` | `PAPERFORGE_GOV_POLL_MS` |
 | *(hardcoded path)* | `PAPERFORGE_GOV_ROTATE_SCRIPT` |
+| *(new)* | `PAPERFORGE_GOV_EXCLUDE_APP_IDS` |
 
 Two defaults changed on purpose: `PAPERFORGE_GOV_EXTREME` now defaults to
 `0` (on the reference host the io PSI sits at 15-40 % under normal load, so
