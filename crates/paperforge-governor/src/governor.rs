@@ -30,7 +30,7 @@ use crate::compositor::{CompositorSnapshot, CompositorSource};
 use crate::controller::{PidResolver, SnapshotPidResolver};
 use crate::policy::{composition_states, decide, Evaluation, GovernorPolicy};
 use crate::pressure::read_host_load;
-use crate::proc_scan::{default_wallpaper_names, scan, with_wallpaper_name};
+use crate::proc_scan::{default_wallpaper_names, scan_with_exclusions, with_wallpaper_name};
 use crate::respawn::WallpaperRespawner;
 
 /// A wallpaper the governor knows about.
@@ -182,7 +182,12 @@ impl Governor {
         };
 
         let names: Vec<&str> = self.wallpaper_names.iter().map(String::as_str).collect();
-        let proc = scan(&self.proc_root, self.policy.pause_on_compile, &names);
+        let proc = scan_with_exclusions(
+            &self.proc_root,
+            self.policy.pause_on_compile,
+            &names,
+            &self.policy.excluded_app_ids,
+        );
         self.resolver.update(&proc.wallpapers);
 
         let host = read_host_load(&self.proc_root, &self.sys_root);

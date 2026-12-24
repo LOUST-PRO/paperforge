@@ -74,11 +74,14 @@ pub use compositor::{
 pub use controller::{PidResolver, SignalController, SnapshotPidResolver};
 pub use governor::{Governor, PauseState};
 pub use policy::{
-    composition_states, decide, game_triggers_pause, is_game_app, Evaluation, GovernorPolicy, Mode,
-    OutputDecision, OutputState, Reason,
+    composition_states, decide, game_triggers_pause, is_game_app, poll_ms_from_env, Evaluation,
+    GovernorPolicy, Mode, OutputDecision, OutputState, Reason, DEFAULT_EXCLUDED_APP_IDS,
+    DEFAULT_POLL_MS,
 };
 pub use pressure::{igpu_stats, psi_avg10, read_host_load, HostLoad};
-pub use proc_scan::{default_wallpaper_names, scan, ProcSnapshot, WallpaperProc};
+pub use proc_scan::{
+    default_wallpaper_names, scan, scan_with_exclusions, ProcSnapshot, WallpaperProc,
+};
 pub use respawn::{RotateScriptRespawner, WallpaperRespawner};
 
 /// Crate version (matches `Cargo.toml` workspace version).
