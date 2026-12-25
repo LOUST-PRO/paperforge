@@ -20,17 +20,11 @@ use paperforge_core::fps_control::{FakeFpsController, FpsController};
 use paperforge_governor::compositor::NiriCompositor;
 use paperforge_governor::controller::{SignalController, SnapshotPidResolver};
 use paperforge_governor::governor::{Governor, PauseState};
-use paperforge_governor::policy::GovernorPolicy;
+use paperforge_governor::policy::{poll_ms_from_env, GovernorPolicy};
 use paperforge_governor::pressure::read_host_load;
 use paperforge_governor::proc_scan::{default_wallpaper_names, scan, with_wallpaper_name};
 use paperforge_governor::respawn::{default_playlists_dir, RotateScriptRespawner};
 use tokio::signal::unix::{signal, SignalKind};
-
-/// Poll period, in milliseconds.
-const DEFAULT_POLL_MS: u64 = 500;
-
-/// Environment variable holding the poll period.
-const POLL_MS_ENV: &str = "PAPERFORGE_GOV_POLL_MS";
 
 /// Default number of iterations of the `--bench` measurement.
 const DEFAULT_BENCH_ITERATIONS: u32 = 20;
@@ -75,7 +69,9 @@ async fn main() -> anyhow::Result<()> {
              PAPERFORGE_GOV_VRAM_LIMIT            iGPU VRAM threshold, in percent\n  \
              PAPERFORGE_GOV_GPU_BUSY_LIMIT        iGPU busy threshold, in percent\n  \
              PAPERFORGE_GOV_POLL_MS               poll period, in milliseconds\n  \
-             PAPERFORGE_GOV_ROTATE_SCRIPT         path of the wallpaper rotation script (release level)"
+             PAPERFORGE_GOV_EXCLUDE_APP_IDS       Steam AppIDs not counted as a game (CSV)\n  \
+             PAPERFORGE_GOV_ROTATE_SCRIPT         path of the wallpaper rotation script (release level)\n\n\
+             Every setting also accepts its legacy name (LZT_WGOV_*), as a fallback."
         );
         return Ok(());
     }
@@ -89,10 +85,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let policy = GovernorPolicy::from_env();
-    let poll_ms = std::env::var(POLL_MS_ENV)
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(DEFAULT_POLL_MS);
+    let poll_ms = poll_ms_from_env();
 
     if bench_requested {
         return bench(bench_iterations).await;
@@ -122,12 +115,13 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!(
         target: "paperforge",
-        "governor: mode={} poll={poll_ms}ms compile={} pressure={} extreme={} release={} dry_run={dry_run}",
+        "governor: mode={} poll={poll_ms}ms compile={} pressure={} extreme={} release={} excluded_app_ids={:?} dry_run={dry_run}",
         policy.mode.as_str(),
         policy.pause_on_compile,
         policy.pause_on_pressure,
         policy.extreme,
         policy.release_on_extreme,
+        policy.excluded_app_ids,
     );
 
     if once {
@@ -140,6 +134,7 @@ async fn main() -> anyhow::Result<()> {
                 "pause_on_pressure": policy.pause_on_pressure,
                 "extreme": policy.extreme,
                 "release_on_extreme": policy.release_on_extreme,
+                "excluded_app_ids": policy.excluded_app_ids,
                 "evaluation": evaluation,
             }))?
         );

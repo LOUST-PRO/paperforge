@@ -35,6 +35,32 @@ use crate::proc_scan::WallpaperProc;
 /// considered "fully covered" (fullscreen).
 pub const FULLSCREEN_RATIO: f64 = 0.98;
 
+/// Prefix of the governor settings.
+pub const GOV_ENV_PREFIX: &str = "PAPERFORGE_GOV_";
+
+/// Prefix of the governor settings of the standalone binary.
+///
+/// The standalone daemon is the one the host unit and the host
+/// configuration file still speak to; the crate renamed the
+/// variables and kept reading the old names as a fallback, so a
+/// deployment does not silently fall back to the defaults.
+pub const GOV_ENV_PREFIX_LEGACY: &str = "LZT_WGOV_";
+
+/// Steam applications that are **not** counted as a game.
+///
+/// The wallpaper engine itself runs under Proton on Steam (app
+/// 431960): its launcher carries `Proton - Experimental/proton` and
+/// its wineserver carries `/bin/wine`, so both match the game
+/// patterns. Without this exclusion the governor classified its own
+/// wallpaper as a game and paused every background it manages.
+///
+/// The exclusion is by AppID and propagates to the descendants of the
+/// launcher, because the wineserver does not carry the AppID.
+pub const DEFAULT_EXCLUDED_APP_IDS: &[u32] = &[431960];
+
+/// Default poll period, in milliseconds.
+pub const DEFAULT_POLL_MS: u64 = 500;
+
 /// App-id / title markers that identify a game window.
 pub const GAME_APP_ID_MARKERS: &[&str] = &[
     "steam_app",
@@ -133,6 +159,10 @@ pub struct GovernorPolicy {
     pub vram_limit: f64,
     /// Integrated GPU busy threshold, in percent.
     pub gpu_busy_limit: f64,
+    /// Steam applications that are not counted as a game.
+    ///
+    /// See [`DEFAULT_EXCLUDED_APP_IDS`].
+    pub excluded_app_ids: Vec<u32>,
 }
 
 impl Default for GovernorPolicy {
@@ -153,6 +183,7 @@ impl Default for GovernorPolicy {
             psi_io_critical: 50.0,
             vram_limit: 90.0,
             gpu_busy_limit: 90.0,
+            excluded_app_ids: DEFAULT_EXCLUDED_APP_IDS.to_vec(),
         }
     }
 }
@@ -160,64 +191,123 @@ impl Default for GovernorPolicy {
 impl GovernorPolicy {
     /// Read the policy from the environment.
     ///
-    /// | Variable | Default |
-    /// |---|---|
-    /// | `PAPERFORGE_GOV_MODE` | `aggressive` |
-    /// | `PAPERFORGE_GOV_PAUSE_ON_COMPILE` | `0` |
-    /// | `PAPERFORGE_GOV_PAUSE_ON_PRESSURE` | `0` |
-    /// | `PAPERFORGE_GOV_PSI_IO_LIMIT` | `25` |
-    /// | `PAPERFORGE_GOV_PSI_CPU_LIMIT` | `50` |
-    /// | `PAPERFORGE_GOV_EXTREME` | `0` |
-    /// | `PAPERFORGE_GOV_RELEASE_ON_EXTREME` | `0` |
-    /// | `PAPERFORGE_GOV_PSI_IO_FULL_LIMIT` | `10` |
-    /// | `PAPERFORGE_GOV_PSI_CRITICAL` | `50` |
-    /// | `PAPERFORGE_GOV_VRAM_LIMIT` | `90` |
-    /// | `PAPERFORGE_GOV_GPU_BUSY_LIMIT` | `90` |
+    /// Every setting is read from `PAPERFORGE_GOV_<NAME>`. The legacy
+    /// `LZT_WGOV_<NAME>` name of the standalone binary — the one the
+    /// host unit and the host configuration file still speak to — is
+    /// accepted as a **fallback**: the new name wins, and a setting
+    /// that is in neither place keeps its default.
+    ///
+    /// | Variable | Legacy alias | Default |
+    /// |---|---|---|
+    /// | `PAPERFORGE_GOV_MODE` | `LZT_WGOV_MODE` | `aggressive` |
+    /// | `PAPERFORGE_GOV_PAUSE_ON_COMPILE` | `LZT_WGOV_PAUSE_ON_COMPILE` | `0` |
+    /// | `PAPERFORGE_GOV_PAUSE_ON_PRESSURE` | `LZT_WGOV_PAUSE_ON_PRESSURE` | `0` |
+    /// | `PAPERFORGE_GOV_PSI_IO_LIMIT` | `LZT_WGOV_PSI_IO_LIMIT` | `25` |
+    /// | `PAPERFORGE_GOV_PSI_CPU_LIMIT` | `LZT_WGOV_PSI_CPU_LIMIT` | `50` |
+    /// | `PAPERFORGE_GOV_EXTREME` | `LZT_WGOV_EXTREME` | `0` |
+    /// | `PAPERFORGE_GOV_RELEASE_ON_EXTREME` | `LZT_WGOV_RELEASE_ON_EXTREME` | `0` |
+    /// | `PAPERFORGE_GOV_PSI_IO_FULL_LIMIT` | `LZT_WGOV_PSI_IO_FULL_LIMIT` | `10` |
+    /// | `PAPERFORGE_GOV_PSI_CRITICAL` | `LZT_WGOV_PSI_CRITICAL` | `50` |
+    /// | `PAPERFORGE_GOV_VRAM_LIMIT` | `LZT_WGOV_VRAM_LIMIT` | `90` |
+    /// | `PAPERFORGE_GOV_GPU_BUSY_LIMIT` | `LZT_WGOV_GPU_BUSY_LIMIT` | `90` |
+    /// | `PAPERFORGE_GOV_EXCLUDE_APP_IDS` | `LZT_WGOV_EXCLUDE_APP_IDS` | `431960` |
+    /// | `PAPERFORGE_GOV_POLL_MS` | `LZT_WGOV_POLL_MS` | `500` |
     pub fn from_env() -> Self {
+        Self::from_source(&|name| std::env::var(name).ok())
+    }
+
+    /// Read the policy from an arbitrary environment source.
+    ///
+    /// The source is a function from a variable name to its value.
+    /// The tests use it to exercise the legacy aliases without
+    /// touching the process environment, which every test of the
+    /// binary shares.
+    pub fn from_source(source: &dyn Fn(&str) -> Option<String>) -> Self {
         let defaults = Self::default();
         GovernorPolicy {
-            mode: std::env::var("PAPERFORGE_GOV_MODE")
-                .ok()
+            mode: gov_var(source, "MODE")
                 .and_then(|v| Mode::parse(&v))
                 .unwrap_or(defaults.mode),
-            pause_on_compile: env_bool(
-                "PAPERFORGE_GOV_PAUSE_ON_COMPILE",
-                defaults.pause_on_compile,
-            ),
-            pause_on_pressure: env_bool(
-                "PAPERFORGE_GOV_PAUSE_ON_PRESSURE",
-                defaults.pause_on_pressure,
-            ),
-            psi_io_limit: env_f64("PAPERFORGE_GOV_PSI_IO_LIMIT", defaults.psi_io_limit),
-            psi_cpu_limit: env_f64("PAPERFORGE_GOV_PSI_CPU_LIMIT", defaults.psi_cpu_limit),
-            extreme: env_bool("PAPERFORGE_GOV_EXTREME", defaults.extreme),
-            release_on_extreme: env_bool(
-                "PAPERFORGE_GOV_RELEASE_ON_EXTREME",
-                defaults.release_on_extreme,
-            ),
-            psi_io_full_limit: env_f64(
-                "PAPERFORGE_GOV_PSI_IO_FULL_LIMIT",
-                defaults.psi_io_full_limit,
-            ),
-            psi_io_critical: env_f64("PAPERFORGE_GOV_PSI_CRITICAL", defaults.psi_io_critical),
-            vram_limit: env_f64("PAPERFORGE_GOV_VRAM_LIMIT", defaults.vram_limit),
-            gpu_busy_limit: env_f64("PAPERFORGE_GOV_GPU_BUSY_LIMIT", defaults.gpu_busy_limit),
+            pause_on_compile: gov_bool(source, "PAUSE_ON_COMPILE", defaults.pause_on_compile),
+            pause_on_pressure: gov_bool(source, "PAUSE_ON_PRESSURE", defaults.pause_on_pressure),
+            psi_io_limit: gov_f64(source, "PSI_IO_LIMIT", defaults.psi_io_limit),
+            psi_cpu_limit: gov_f64(source, "PSI_CPU_LIMIT", defaults.psi_cpu_limit),
+            extreme: gov_bool(source, "EXTREME", defaults.extreme),
+            release_on_extreme: gov_bool(source, "RELEASE_ON_EXTREME", defaults.release_on_extreme),
+            psi_io_full_limit: gov_f64(source, "PSI_IO_FULL_LIMIT", defaults.psi_io_full_limit),
+            psi_io_critical: gov_f64(source, "PSI_CRITICAL", defaults.psi_io_critical),
+            vram_limit: gov_f64(source, "VRAM_LIMIT", defaults.vram_limit),
+            gpu_busy_limit: gov_f64(source, "GPU_BUSY_LIMIT", defaults.gpu_busy_limit),
+            excluded_app_ids: gov_app_ids(source),
         }
     }
 }
 
-fn env_bool(name: &str, default: bool) -> bool {
-    match std::env::var(name) {
-        Ok(value) => value == "1" || value.eq_ignore_ascii_case("true"),
-        Err(_) => default,
+/// Read a governor setting: the `PAPERFORGE_GOV_` name wins, the
+/// legacy `LZT_WGOV_` name is the fallback.
+pub fn gov_var(source: &dyn Fn(&str) -> Option<String>, suffix: &str) -> Option<String> {
+    source(&format!("{GOV_ENV_PREFIX}{suffix}"))
+        .or_else(|| source(&format!("{GOV_ENV_PREFIX_LEGACY}{suffix}")))
+}
+
+fn gov_bool(source: &dyn Fn(&str) -> Option<String>, suffix: &str, default: bool) -> bool {
+    match gov_var(source, suffix) {
+        Some(value) => value == "1" || value.eq_ignore_ascii_case("true"),
+        None => default,
     }
 }
 
-fn env_f64(name: &str, default: f64) -> f64 {
-    std::env::var(name)
-        .ok()
+fn gov_f64(source: &dyn Fn(&str) -> Option<String>, suffix: &str, default: f64) -> f64 {
+    gov_var(source, suffix)
         .and_then(|v| v.parse::<f64>().ok())
         .unwrap_or(default)
+}
+
+/// The Steam applications excluded from the game trigger.
+///
+/// A list that holds no valid AppID falls back to
+/// [`DEFAULT_EXCLUDED_APP_IDS`]: a typo in the configuration must not
+/// silently re-enable the self-pause of the wallpaper.
+fn gov_app_ids(source: &dyn Fn(&str) -> Option<String>) -> Vec<u32> {
+    match gov_var(source, "EXCLUDE_APP_IDS") {
+        Some(raw) => {
+            let parsed = parse_app_ids(&raw);
+            if parsed.is_empty() {
+                DEFAULT_EXCLUDED_APP_IDS.to_vec()
+            } else {
+                parsed
+            }
+        }
+        None => DEFAULT_EXCLUDED_APP_IDS.to_vec(),
+    }
+}
+
+/// Parse a CSV of Steam AppIDs (`"431960,1091500"`).
+///
+/// The entries that are not numbers are ignored.
+pub fn parse_app_ids(value: &str) -> Vec<u32> {
+    value
+        .split(',')
+        .filter_map(|part| part.trim().parse::<u32>().ok())
+        .collect()
+}
+
+/// Read the poll period from an environment source.
+///
+/// The legacy `LZT_WGOV_POLL_MS` is the fallback of
+/// `PAPERFORGE_GOV_POLL_MS`: the host configuration file sets the
+/// legacy name, and a deployment that ignored it would fall back to
+/// the default period — the regression the host configuration file
+/// documents as fixed.
+pub fn poll_ms_from_source(source: &dyn Fn(&str) -> Option<String>) -> u64 {
+    gov_var(source, "POLL_MS")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_POLL_MS)
+}
+
+/// Read the poll period from the process environment.
+pub fn poll_ms_from_env() -> u64 {
+    poll_ms_from_source(&|name| std::env::var(name).ok())
 }
 
 /// Composition state of one output, as seen by the rule table.
@@ -877,5 +967,125 @@ mod tests {
         assert!(is_game_app("", "Steam - The Game"));
         assert!(is_game_app("heroic", ""));
         assert!(!is_game_app("foot", "zsh"));
+    }
+
+    /// An environment source backed by a map, so a test can set a
+    /// variable without touching the process environment (which every
+    /// test of the binary shares).
+    fn source(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let vars: Vec<(String, String)> = vars
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        move |name: &str| {
+            vars.iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        }
+    }
+
+    /// The legacy names of the standalone binary are read: the host
+    /// unit and the host configuration file still speak to them, and
+    /// a deployment that ignored them would silently fall back to the
+    /// defaults.
+    #[test]
+    fn the_legacy_names_are_read() {
+        let policy = GovernorPolicy::from_source(&source(&[
+            ("LZT_WGOV_MODE", "standard"),
+            ("LZT_WGOV_PAUSE_ON_COMPILE", "1"),
+            ("LZT_WGOV_PAUSE_ON_PRESSURE", "1"),
+            ("LZT_WGOV_PSI_IO_LIMIT", "11"),
+            ("LZT_WGOV_PSI_CPU_LIMIT", "12"),
+            ("LZT_WGOV_EXTREME", "1"),
+            ("LZT_WGOV_RELEASE_ON_EXTREME", "1"),
+            ("LZT_WGOV_PSI_IO_FULL_LIMIT", "13"),
+            ("LZT_WGOV_PSI_CRITICAL", "14"),
+            ("LZT_WGOV_VRAM_LIMIT", "15"),
+            ("LZT_WGOV_GPU_BUSY_LIMIT", "16"),
+        ]));
+        assert_eq!(policy.mode, Mode::Standard);
+        assert!(policy.pause_on_compile);
+        assert!(policy.pause_on_pressure);
+        assert_eq!(policy.psi_io_limit, 11.0);
+        assert_eq!(policy.psi_cpu_limit, 12.0);
+        assert!(policy.extreme);
+        assert!(policy.release_on_extreme);
+        assert_eq!(policy.psi_io_full_limit, 13.0);
+        assert_eq!(policy.psi_io_critical, 14.0);
+        assert_eq!(policy.vram_limit, 15.0);
+        assert_eq!(policy.gpu_busy_limit, 16.0);
+    }
+
+    /// The new name wins over the legacy one.
+    #[test]
+    fn the_new_name_wins_over_the_legacy_one() {
+        let policy = GovernorPolicy::from_source(&source(&[
+            ("PAPERFORGE_GOV_MODE", "conservative"),
+            ("LZT_WGOV_MODE", "standard"),
+        ]));
+        assert_eq!(policy.mode, Mode::Conservative);
+    }
+
+    /// A setting that is in neither place keeps its default.
+    #[test]
+    fn an_unset_setting_keeps_its_default() {
+        let policy = GovernorPolicy::from_source(&source(&[]));
+        assert_eq!(policy.mode, Mode::Aggressive);
+        assert!(!policy.pause_on_compile);
+        assert_eq!(policy.psi_io_limit, 25.0);
+    }
+
+    /// The excluded Steam applications are configurable, and the
+    /// default is the wallpaper engine.
+    #[test]
+    fn the_excluded_app_ids_are_configurable() {
+        let defaults = GovernorPolicy::from_source(&source(&[]));
+        assert_eq!(defaults.excluded_app_ids, vec![431960]);
+
+        let policy =
+            GovernorPolicy::from_source(&source(&[("PAPERFORGE_GOV_EXCLUDE_APP_IDS", "123, 456")]));
+        assert_eq!(policy.excluded_app_ids, vec![123, 456]);
+
+        // The legacy name works too.
+        let policy = GovernorPolicy::from_source(&source(&[("LZT_WGOV_EXCLUDE_APP_IDS", "789")]));
+        assert_eq!(policy.excluded_app_ids, vec![789]);
+
+        // A list with no valid AppID falls back to the default: a
+        // typo must not re-enable the self-pause of the wallpaper.
+        let policy =
+            GovernorPolicy::from_source(&source(&[("PAPERFORGE_GOV_EXCLUDE_APP_IDS", "nonsense")]));
+        assert_eq!(policy.excluded_app_ids, vec![431960]);
+    }
+
+    /// The poll period reads the legacy name, and the new name wins.
+    #[test]
+    fn the_poll_period_reads_the_legacy_name() {
+        assert_eq!(poll_ms_from_source(&source(&[])), DEFAULT_POLL_MS);
+        assert_eq!(
+            poll_ms_from_source(&source(&[("LZT_WGOV_POLL_MS", "2000")])),
+            2000
+        );
+        assert_eq!(
+            poll_ms_from_source(&source(&[
+                ("PAPERFORGE_GOV_POLL_MS", "3000"),
+                ("LZT_WGOV_POLL_MS", "2000"),
+            ])),
+            3000
+        );
+        // A value that is not a number falls back to the default.
+        assert_eq!(
+            poll_ms_from_source(&source(&[("LZT_WGOV_POLL_MS", "soon")])),
+            DEFAULT_POLL_MS
+        );
+    }
+
+    /// The AppID list is a CSV of integers.
+    #[test]
+    fn app_ids_are_parsed_from_a_csv() {
+        assert_eq!(parse_app_ids("431960"), vec![431960]);
+        assert_eq!(parse_app_ids("1,2,3"), vec![1, 2, 3]);
+        assert_eq!(parse_app_ids(" 10 , 20 "), vec![10, 20]);
+        assert_eq!(parse_app_ids("10,nope,20"), vec![10, 20]);
+        assert!(parse_app_ids("").is_empty());
     }
 }

@@ -72,6 +72,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AudioCommand` serialization test (kebab-case lowercase).
 
 ### Performance
+- The governor's process scan reads `/proc/<pid>/stat` (the parent
+  link) only when the exclusion can change the answer: a process that
+  matches the game patterns **and** an excluded Steam application in
+  the tree. Measured on the reference host with `--bench 20`, the scan
+  costs 32.4 ms with no Steam launch (31.6 ms before this change) and
+  52.4 ms while the excluded application runs (34.2 ms before) — the
+  extra read is paid only in the configuration that was broken.
 - Operator bash helper `paperforge-orientation-detect.sh` caches
   results in `$XDG_CONFIG_HOME/paperforge/orientation-cache.json`
   keyed by workshop ID + scene.pkg mtime. Cache hit cost is a
@@ -92,6 +99,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed dead `unused_to_silence_warnings` fn from `cli/src/main.rs`.
 
 ### Fixed
+- **The governor no longer pauses its own wallpaper.** The Proton
+  runtime of the Wallpaper Engine (Steam AppID `431960`) matches the
+  game patterns — the launcher carries `Proton - Experimental/proton`
+  and the wineserver carries `/bin/wine` — so `game_process` was true
+  on every poll and the daemon sent `SIGSTOP` to every background it
+  manages. The governor was stopping itself. The exclusion is by
+  **Steam AppID** (`PAPERFORGE_GOV_EXCLUDE_APP_IDS`, a CSV, default
+  `431960`) and it propagates to the descendants of the launcher,
+  because the wineserver hangs from it and does not carry the AppID in
+  its command line. The exclusion is global to the scan: a process
+  excluded for one output is excluded for every output. `GAME_PATTERNS`
+  is unchanged — a real game is still a game.
+- **The legacy `LZT_WGOV_*` names are read again.** The README
+  documented the migration to `PAPERFORGE_GOV_*`, but the code only
+  read the new prefix: the host configuration file and the unit's
+  `Environment=LZT_WGOV_MODE=aggressive` were dead, and the poll
+  period fell back to the 500 ms default — the regression the host
+  configuration file documents as fixed on 2026-11-27. Every setting
+  now reads `PAPERFORGE_GOV_<NAME>` and falls back to
+  `LZT_WGOV_<NAME>` (priority: `PAPERFORGE` > `LZT_WGOV` > default),
+  the poll period included.
 - **A wallpaper switch no longer aborts when the new process is slow to
   start.** `bind()` waited a fixed 50 ms after spawning the new LWE and
   then checked that the process was the LWE. On a loaded host the child
