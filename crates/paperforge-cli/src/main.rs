@@ -1725,116 +1725,6 @@ async fn gdbus_call_capture(method: &str, args: &[&str]) -> anyhow::Result<Optio
     Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
 }
 
-#[cfg(test)]
-mod pool_status_tests {
-    use super::*;
-    use paperforge_core::backend::BackendKind;
-    use paperforge_core::dbus::DaemonState;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn unescape_strips_gvariant_outer_wrapper() {
-        // Real gdbus wire format: single quotes delimit the outer
-        // string, the inner JSON's `"` are escaped to `\"`, and
-        // the tuple closes with `',)`.
-        let raw = r#"(  '{\"backend\":\"linux-wallpaper-engine\"}',)"#;
-        let unescaped = unescape_gvariant_string(raw);
-        // After unescaping, the inner JSON should be parseable.
-        let parsed: serde_json::Value = serde_json::from_str(&unescaped).unwrap();
-        assert_eq!(
-            parsed.get("backend").and_then(|v| v.as_str()),
-            Some("linux-wallpaper-engine")
-        );
-    }
-
-    #[test]
-    fn unescape_handles_no_string_at_all() {
-        // If the input has no `'` characters at all, the parser
-        // returns it verbatim (no string to unescape).
-        let raw = "(not a gdbus body)";
-        assert_eq!(unescape_gvariant_string(raw), raw);
-    }
-
-    #[test]
-    fn unescape_handles_trailing_backslash_in_payload() {
-        // Real wire format: outer single quotes. The payload
-        // contains `abc\\` (literal `abc` + two backslashes)
-        // which after find-first-quote + walk-respect-escapes
-        // becomes the single `\` via the `\\` → `\` rule.
-        let raw = r#"(  'abc\\',)"#;
-        let unescaped = unescape_gvariant_string(raw);
-        assert_eq!(unescaped, r"abc\");
-    }
-
-    #[test]
-    fn unescape_handles_unterminated_string_gracefully() {
-        // If gdbus somehow emits a string that doesn't close,
-        // we want the raw payload through (serde_json will
-        // produce a useful parse error) rather than panicking.
-        let raw = "(  'oops";
-        assert_eq!(unescape_gvariant_string(raw), raw);
-    }
-
-    #[test]
-    fn unescape_handles_real_gdbus_daemon_state_payload() {
-        // Captured live from the running daemon 2026-08-15:
-        // the wire format includes a fully nested JSON string
-        // with array values, escaped quotes throughout, and a
-        // running PID tuple. This is the regression test that
-        // catches "wrong delimiter" bugs (the previous version
-        // used `"` and stripped the JSON apart at its first
-        // inner quote).
-        let raw = r#"(  '{"backend":"linux-wallpaper-engine","active_playlist":null,"running":[[961660,"running"]],"known_outputs":[],"version":"0.1.0"}',)"#;
-        let unescaped = unescape_gvariant_string(raw);
-        let parsed: serde_json::Value = serde_json::from_str(&unescaped).unwrap();
-        assert_eq!(
-            parsed.get("backend").and_then(|v| v.as_str()),
-            Some("linux-wallpaper-engine")
-        );
-        assert_eq!(
-            parsed.get("version").and_then(|v| v.as_str()),
-            Some("0.1.0")
-        );
-        let running = parsed.get("running").and_then(|v| v.as_array()).unwrap();
-        assert_eq!(running.len(), 1);
-    }
-
-    #[test]
-    fn print_pool_status_from_state_deterministic_ordering() {
-        // `pool_bindings` is a BTreeMap so iteration order is
-        // stable; the printer relies on that to give
-        // reproducible output across calls. We verify the order
-        // here rather than asserting exact stdout formatting
-        // (which would be brittle).
-        let mut b = BTreeMap::new();
-        b.insert("DP-1".to_string(), "111".to_string());
-        b.insert("HDMI-A-1".to_string(), "222".to_string());
-        b.insert("eDP-1".to_string(), "333".to_string());
-        let state = DaemonState {
-            backend: BackendKind::LinuxWallpaperEngine,
-            active_playlist: None,
-            running: vec![],
-            known_outputs: vec![],
-            version: "0.1.0".into(),
-            pool_pid: Some(1234),
-            pool_bindings: b,
-            pool_argv: Some(vec![
-                "linux-wallpaperengine".into(),
-                "--screen-root".into(),
-                "DP-1".into(),
-                "--bg".into(),
-                "111".into(),
-            ]),
-        };
-        let ordered: Vec<(&String, &String)> = state.pool_bindings.iter().collect();
-        assert_eq!(ordered[0].0, "DP-1");
-        assert_eq!(ordered[1].0, "HDMI-A-1");
-        assert_eq!(ordered[2].0, "eDP-1");
-        // Smoke: print doesn't panic (we don't capture stdout).
-        print_pool_status_from_state(&state);
-    }
-}
-
 /// Which `paperforge governor` subcommand was selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GovernorMode {
@@ -1963,5 +1853,115 @@ fn print_governor_status(gov: &LoadAwareGovernor) {
             .map(|s| s.current_tier)
             .unwrap_or(FpsTier::Nominal);
         println!("{:<16}  {}", o, tier.as_str());
+    }
+}
+
+#[cfg(test)]
+mod pool_status_tests {
+    use super::*;
+    use paperforge_core::backend::BackendKind;
+    use paperforge_core::dbus::DaemonState;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn unescape_strips_gvariant_outer_wrapper() {
+        // Real gdbus wire format: single quotes delimit the outer
+        // string, the inner JSON's `"` are escaped to `\"`, and
+        // the tuple closes with `',)`.
+        let raw = r#"(  '{\"backend\":\"linux-wallpaper-engine\"}',)"#;
+        let unescaped = unescape_gvariant_string(raw);
+        // After unescaping, the inner JSON should be parseable.
+        let parsed: serde_json::Value = serde_json::from_str(&unescaped).unwrap();
+        assert_eq!(
+            parsed.get("backend").and_then(|v| v.as_str()),
+            Some("linux-wallpaper-engine")
+        );
+    }
+
+    #[test]
+    fn unescape_handles_no_string_at_all() {
+        // If the input has no `'` characters at all, the parser
+        // returns it verbatim (no string to unescape).
+        let raw = "(not a gdbus body)";
+        assert_eq!(unescape_gvariant_string(raw), raw);
+    }
+
+    #[test]
+    fn unescape_handles_trailing_backslash_in_payload() {
+        // Real wire format: outer single quotes. The payload
+        // contains `abc\\` (literal `abc` + two backslashes)
+        // which after find-first-quote + walk-respect-escapes
+        // becomes the single `\` via the `\\` → `\` rule.
+        let raw = r#"(  'abc\\',)"#;
+        let unescaped = unescape_gvariant_string(raw);
+        assert_eq!(unescaped, r"abc\");
+    }
+
+    #[test]
+    fn unescape_handles_unterminated_string_gracefully() {
+        // If gdbus somehow emits a string that doesn't close,
+        // we want the raw payload through (serde_json will
+        // produce a useful parse error) rather than panicking.
+        let raw = "(  'oops";
+        assert_eq!(unescape_gvariant_string(raw), raw);
+    }
+
+    #[test]
+    fn unescape_handles_real_gdbus_daemon_state_payload() {
+        // Captured live from the running daemon 2026-08-15:
+        // the wire format includes a fully nested JSON string
+        // with array values, escaped quotes throughout, and a
+        // running PID tuple. This is the regression test that
+        // catches "wrong delimiter" bugs (the previous version
+        // used `"` and stripped the JSON apart at its first
+        // inner quote).
+        let raw = r#"(  '{"backend":"linux-wallpaper-engine","active_playlist":null,"running":[[961660,"running"]],"known_outputs":[],"version":"0.1.0"}',)"#;
+        let unescaped = unescape_gvariant_string(raw);
+        let parsed: serde_json::Value = serde_json::from_str(&unescaped).unwrap();
+        assert_eq!(
+            parsed.get("backend").and_then(|v| v.as_str()),
+            Some("linux-wallpaper-engine")
+        );
+        assert_eq!(
+            parsed.get("version").and_then(|v| v.as_str()),
+            Some("0.1.0")
+        );
+        let running = parsed.get("running").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(running.len(), 1);
+    }
+
+    #[test]
+    fn print_pool_status_from_state_deterministic_ordering() {
+        // `pool_bindings` is a BTreeMap so iteration order is
+        // stable; the printer relies on that to give
+        // reproducible output across calls. We verify the order
+        // here rather than asserting exact stdout formatting
+        // (which would be brittle).
+        let mut b = BTreeMap::new();
+        b.insert("DP-1".to_string(), "111".to_string());
+        b.insert("HDMI-A-1".to_string(), "222".to_string());
+        b.insert("eDP-1".to_string(), "333".to_string());
+        let state = DaemonState {
+            backend: BackendKind::LinuxWallpaperEngine,
+            active_playlist: None,
+            running: vec![],
+            known_outputs: vec![],
+            version: "0.1.0".into(),
+            pool_pid: Some(1234),
+            pool_bindings: b,
+            pool_argv: Some(vec![
+                "linux-wallpaperengine".into(),
+                "--screen-root".into(),
+                "DP-1".into(),
+                "--bg".into(),
+                "111".into(),
+            ]),
+        };
+        let ordered: Vec<(&String, &String)> = state.pool_bindings.iter().collect();
+        assert_eq!(ordered[0].0, "DP-1");
+        assert_eq!(ordered[1].0, "HDMI-A-1");
+        assert_eq!(ordered[2].0, "eDP-1");
+        // Smoke: print doesn't panic (we don't capture stdout).
+        print_pool_status_from_state(&state);
     }
 }
