@@ -1316,6 +1316,24 @@ async fn watchdog_loop(
     }
 }
 
+/// Test-only writer that captures into a shared `Vec<u8>`. Used by
+/// `tracing_subscriber::fmt::MakeWriter` to capture structured log
+/// lines into a buffer the test can assert against.
+#[cfg(test)]
+#[derive(Clone)]
+struct CapturedWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+#[cfg(test)]
+impl std::io::Write for CapturedWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2519,23 +2537,5 @@ mod tests {
             );
         }
         let _ = std::fs::remove_file(&wrapper);
-    }
-}
-
-/// Test-only writer that captures into a shared `Vec<u8>`. Used by
-/// `tracing_subscriber::fmt::MakeWriter` to capture structured log
-/// lines into a buffer the test can assert against.
-#[cfg(test)]
-#[derive(Clone)]
-struct CapturedWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-#[cfg(test)]
-impl std::io::Write for CapturedWriter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
